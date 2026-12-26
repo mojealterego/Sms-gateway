@@ -54,8 +54,8 @@ describe("SMS UI utilities", () => {
   });
 
   it("transliterates Polish diacritics before the GSM-7 estimate", () => {
-    const normalized = stripPolishDiacritics("Zażółć gęślą jaźń Łódź");
-    expect(normalized).toBe("Zazolc gesla jazn Lodz");
+    const normalized = stripPolishDiacritics("Zażółć gęślą jaźń Łódź đ Đ");
+    expect(normalized).toBe("Zazolc gesla jazn Lodz d D");
     expect(countSmsSegments(normalized).encoding).toBe("GSM7");
   });
 
