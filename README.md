@@ -61,7 +61,7 @@ API zwraca \`status=QUEUED\`. Aktualny stan należy odczytywać przez \`GET /v1/
 
 Worker zapisuje stan \`PROCESSING\` przed wywołaniem Jasmin. To świadomy wybór bezpieczeństwa: po niejednoznacznym timeout/awarii nie ponawia automatycznie wysyłki, bo API Jasmin nie zapewnia tu potwierdzonej idempotencji dostawcy. Wynik może zostać oznaczony jako \`UNKNOWN\` i wymagać sprawdzenia po stronie operatora. Awaria po przyjęciu SMS przez Jasmin, ale przed zatwierdzeniem identyfikatora DLR w PostgreSQL, również jest traktowana jako niejednoznaczna — bez automatycznego duplikowania SMS.
 
-Dla istniejącej bazy wykonaj backup i sprawdź, czy migracje 0002, 0003 i 0004 zostały już zastosowane. Brakujące migracje uruchom w kolejności numerów; następnie zastosuj 0005 (outbox), 0006 (dowody wycofania zgód) i 0007 (backfill dotychczasowych zgód i niezmienna historia):
+Dla istniejącej bazy wykonaj backup i sprawdź, czy migracje 0002, 0003 i 0004 zostały już zastosowane. Brakujące migracje uruchom w kolejności numerów; następnie zastosuj 0005 (outbox), 0006 (dowody wycofania zgód) i 0007 (backfill dotychczasowych zgód i niezmienna historia) oraz 0008 (stan inicjacji połączeń Voice):
 
     docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0005_sms_outbound_outbox.sql
 
@@ -69,7 +69,14 @@ Dla istniejącej bazy wykonaj backup i sprawdź, czy migracje 0002, 0003 i 0004 
 
     docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0007_consent_event_history.sql
 
+    docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0008_voice_origination_status.sql
+
 Nowa instalacja otrzymuje tabelę z \`db/init.sql\`. Backend wymaga \`RABBITMQ_URL\` i oczekuje na healthcheck RabbitMQ przed startem.
+
+
+## Voice CDR i wynik inicjacji
+
+Przed wywołaniem FreeSWITCH API zapisuje CDR ze stabilnym UUID oraz stanem \`ORIGINATING\`. Ten sam UUID jest przekazywany do ESL; po przyjęciu polecenia CDR przechodzi do \`ACCEPTED\`. To oznacza wyłącznie akceptację originate przez FreeSWITCH, nie odebranie połączenia. Definitywna odmowa jest oznaczana jako \`FAILED\`; timeout lub niejednoznaczny wynik pozostawia \`UNKNOWN\`, bez automatycznego ponowienia. Worker oznacza rekordy pozostawione w \`ORIGINATING\` dłużej niż pięć minut jako \`UNKNOWN\`. Pole \`sip_hangup_code\` pozostaje zarezerwowane dla faktycznego wyniku SIP, a nie błędów API.
 
 ## DLR, kondycja numerów i webhooki
 
