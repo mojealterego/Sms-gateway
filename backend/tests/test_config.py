@@ -59,3 +59,37 @@ def test_rabbitmq_url_rejects_invalid_scheme_and_missing_host():
         Settings(**base, rabbitmq_url="http://rabbit:5672/")
     with pytest.raises(ValidationError):
         Settings(**base, rabbitmq_url="amqp:///")
+
+
+def _valid_production_settings():
+    return {
+        "app_env": "production",
+        "database_url": "postgresql+asyncpg://user:pass@db:5432/gateway",
+        "redis_url": "rediss://user:pass@redis:6379/0",
+        "rabbitmq_url": "amqps://sms-worker:" + ("R" * 40) + "@rabbit:5671/",
+        "api_key": "A" * 40,
+        "internal_callback_secret": "B" * 40,
+        "sip_jwt_secret": "C" * 40,
+        "turn_shared_secret": "D" * 40,
+        "jasmin_dlr_token": "E" * 40,
+        "jasmin_http_url": "https://jasmin.example",
+        "jasmin_dlr_url": "https://gateway.example/internal/jasmin/native-dlr",
+        "sip_wss_url": "wss://sip.example",
+        "turn_host": "turn.example",
+    }
+
+
+def test_production_settings_reject_guest_rabbitmq_credentials():
+    from app.config import Settings
+
+    values = _valid_production_settings()
+    values["rabbitmq_url"] = "amqp://guest:" + ("R" * 40) + "@rabbit:5672/"
+    with pytest.raises(ValidationError, match="RABBITMQ_URL"):
+        Settings(_env_file=None, **values)
+
+
+def test_production_settings_accept_unique_non_guest_rabbitmq_credentials():
+    from app.config import Settings
+
+    settings = Settings(_env_file=None, **_valid_production_settings())
+    assert settings.rabbitmq_url.startswith("amqps://sms-worker:")
