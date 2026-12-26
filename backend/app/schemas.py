@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 E164_PL = re.compile(r"^\+48[1-9][0-9]{8}$")
 E164_OR_NATIONAL_PL = re.compile(r"^(?:\+48[1-9][0-9]{8}|[1-9][0-9]{8})$")
-RESTRICTED_PREFIXES = ("+4870", "+4880", "4870", "4880")
 
 
 def _validate_polish_number(value: str, *, allow_national: bool = False) -> str:
@@ -19,10 +18,10 @@ def _validate_polish_number(value: str, *, allow_national: bool = False) -> str:
     if not pattern.fullmatch(value):
         raise ValueError("Number must be a valid Polish E.164 number" if not allow_national
                          else "Number must be Polish E.164 or 9-digit national format")
-    if value.startswith(RESTRICTED_PREFIXES):
-        raise ValueError("Premium/restricted Polish number ranges are not allowed")
     if allow_national and len(value) == 9:
-        return "+48" + value
+        value = "+48" + value
+    if value.startswith(("+4870", "+4880")):
+        raise ValueError("Premium/restricted Polish number ranges are not allowed")
     return value
 
 
