@@ -221,6 +221,28 @@ def generate_turn_credentials(
     return username, base64.b64encode(digest).decode("ascii")
 
 
+def generate_sip_digest_ha1(username: str, domain: str, password: str) -> tuple[str, str]:
+    """Return RFC 2617 HA1 and HA1b digests for Kamailio auth_db.
+
+    MD5 is used only because SIP Digest authentication requires the HA1 format;
+    plaintext SIP passwords are never persisted in the database.
+    """
+    token_pattern = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+    domain_pattern = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
+    if not isinstance(username, str) or not token_pattern.fullmatch(username):
+        raise SecurityError("Invalid SIP digest username")
+    if not isinstance(domain, str) or not domain_pattern.fullmatch(domain):
+        raise SecurityError("Invalid SIP digest realm")
+    if not isinstance(password, str) or not password or any(ch in password for ch in "\r\n\x00"):
+        raise SecurityError("Invalid SIP digest password")
+
+    ha1_source = f"{username}:{domain}:{password}".encode("utf-8")
+    ha1b_source = f"{username}@{domain}:{domain}:{password}".encode("utf-8")
+    ha1 = hashlib.md5(ha1_source, usedforsecurity=False).hexdigest()
+    ha1b = hashlib.md5(ha1b_source, usedforsecurity=False).hexdigest()
+    return ha1, ha1b
+
+
 def generate_ephemeral_sip_password(
     agent_id: str,
     ttl_seconds: int = 3600,
