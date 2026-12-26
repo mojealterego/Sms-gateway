@@ -21,6 +21,8 @@ def _validate_polish_number(value: str, *, allow_national: bool = False) -> str:
                          else "Number must be Polish E.164 or 9-digit national format")
     if value.startswith(RESTRICTED_PREFIXES):
         raise ValueError("Premium/restricted Polish number ranges are not allowed")
+    if allow_national and len(value) == 9:
+        return "+48" + value
     return value
 
 
