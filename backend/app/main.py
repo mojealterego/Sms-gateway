@@ -12,6 +12,7 @@ from fastapi import Depends,FastAPI,Header,HTTPException,Request,WebSocket,WebSo
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import reveal_secret,settings
@@ -21,9 +22,9 @@ from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .jasmin_dlr import JasminDlrError,parse_native_dlr
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
-from .schemas import ConsentCreate,JasminDlr,JasminMo,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest
-from .security import SecurityError,check_geo_fencing,enforce_sms_rate_limits,validate_webhook_url,verify_api_key,verify_callback_signature
-from .sms_utils import calculate_segments,is_opt_out_message,normalize_smsc_id,validate_polish_sms_content
+from .schemas import (ConsentCreate,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
+from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
+from .sms_utils import calculate_segments,is_opt_out_message,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
 from .sms_queue import queue_broker, publish_pending_sms_jobs, run_sms_outbound_worker
 from .ws_manager import ws_manager
