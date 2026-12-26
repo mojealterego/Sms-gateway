@@ -230,9 +230,11 @@ async def select_sender(
         sticky = sticky_result.mappings().first()
         if sticky:
             selected = dict(sticky)
-            await _reserve_daily_capacity(
+            reservation = await _reserve_daily_capacity(
                 session, tenant, selected["id"], parts_count
             )
+            selected["daily_sms_sent"] = reservation["daily_sms_sent"]
+            selected["last_reset_date"] = reservation["last_reset_date"]
             await session.execute(
                 text("""
                     UPDATE sticky_sender_routes
@@ -242,10 +244,6 @@ async def select_sender(
                 """),
                 {"tenant": tenant, "recipient": recipient},
             )
-            selected["daily_sms_sent"] = (
-                0 if selected["last_reset_date"] < selected["last_reset_date"].__class__.today()
-                else selected["daily_sms_sent"]
-            ) + parts_count
             return selected
 
     row = await _candidate(
