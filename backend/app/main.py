@@ -74,15 +74,16 @@ async def enqueue_sms_webhook(
 
 async def refresh_sms_aggregate(db: AsyncSession, message_id: str) -> dict:
     """Serialize message aggregation and compute it with the shared pure state machine."""
-    await db.execute(
+    locked_message = (await db.execute(
         text("""
-            SELECT id
+            SELECT agg_status
             FROM sms_messages
             WHERE id = CAST(:message_id AS uuid)
             FOR UPDATE
         """),
         {"message_id": message_id},
-    )
+    )).mappings().one()
+    previous_aggregate = locked_message["agg_status"]
     part_states = (await db.execute(
         text("""
             SELECT dlr_state
@@ -103,7 +104,10 @@ async def refresh_sms_aggregate(db: AsyncSession, message_id: str) -> dict:
             SET agg_status = :agg_status,
                 finalized_at = CASE
                     WHEN :agg_status IN ('DELIVRD', 'PARTIAL', 'UNDELIV', 'EXPIRED', 'FAILED')
-                    THEN COALESCE(finalized_at, now())
+                    THEN CASE
+                        WHEN agg_status IS DISTINCT FROM :agg_status THEN now()
+                        ELSE COALESCE(finalized_at, now())
+                    END
                     ELSE finalized_at
                 END
             WHERE id = CAST(:message_id AS uuid)
