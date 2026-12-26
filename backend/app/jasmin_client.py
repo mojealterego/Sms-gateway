@@ -2,7 +2,7 @@ import json
 import re
 import uuid
 import httpx
-from .config import settings
+from .config import reveal_secret,settings
 
 class JasminError(RuntimeError):
     pass
@@ -12,9 +12,10 @@ class JasminClient:
         if settings.jasmin_mode=="simulator":
             root="SIM-"+uuid.uuid4().hex[:20]
             return [root+"-"+str(index+1) for index in range(parts_count)]
-        if not settings.jasmin_username or not settings.jasmin_password:
+        password=reveal_secret(settings.jasmin_password)
+        if not settings.jasmin_username or not password:
             raise JasminError("Jasmin HTTP credentials are not configured")
-        data={"username":settings.jasmin_username,"password":settings.jasmin_password,
+        data={"username":settings.jasmin_username,"password":password,
               "to":to,"from":source,"content":body,"dlr":"yes","dlr-level":"3",
               "dlr-method":"POST","dlr-url":settings.jasmin_dlr_url}
         try:
