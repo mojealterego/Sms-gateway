@@ -112,7 +112,7 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
         raise
     if payload.webhook_url:
         try:
-            validate_webhook_url(payload.webhook_url)
+            await asyncio.to_thread(validate_webhook_url, payload.webhook_url)
         except SecurityError as exc:
             raise HTTPException(422,str(exc)) from exc
 
