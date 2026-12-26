@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     jasmin_source_addr: str = "PL-GW"
     jasmin_dlr_url: str = "http://localhost:8000/internal/jasmin/native-dlr"
     jasmin_dlr_token: SecretStr = SecretStr("local-dev-jasmin-dlr-token-change-before-production")
+    jasmin_mo_token: SecretStr = SecretStr("local-dev-jasmin-mo-token-change-before-production")
 
     # FreeSWITCH / SIP.
     freeswitch_mode: Literal["simulator", "esl"] = "simulator"
@@ -181,6 +182,7 @@ class Settings(BaseSettings):
             "SIP_JWT_SECRET": self.sip_jwt_secret,
             "TURN_SHARED_SECRET": self.turn_shared_secret,
             "JASMIN_DLR_TOKEN": self.jasmin_dlr_token,
+            "JASMIN_MO_TOKEN": self.jasmin_mo_token,
         }
         weak_markers = ("local-dev-", "change-before-production", "change-me", "changeme")
         for name, secret in required_secrets.items():
