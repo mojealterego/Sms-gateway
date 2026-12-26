@@ -496,12 +496,16 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
                       FROM sms_parts_dlr
                       WHERE carrier_id=:carrier_id
                         AND smsc_msg_id=:smsc_id
-                        AND message_id<>CAST(:message_id AS uuid)
+                        AND NOT (
+                            message_id=CAST(:message_id AS uuid)
+                            AND jasmin_msg_id=:jasmin_id
+                        )
                       FOR UPDATE
                     """), {
                         "carrier_id": carrier_id,
                         "smsc_id": smsc_id,
                         "message_id": message_id,
+                        "jasmin_id": jasmin_id,
                     })).scalar_one_or_none()
                     if collision is not None:
                         raise HTTPException(
