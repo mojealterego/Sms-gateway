@@ -296,3 +296,28 @@ async def test_daily_counter_rejects_invalid_segment_count_without_database_acce
             0,
         )
     assert session.calls == []
+
+
+@pytest.mark.asyncio
+async def test_busy_pool_retries_without_skip_locked_before_returning_exhausted():
+    row = number_row()
+    session = FakeSession([
+        FakeResult(),  # shared pool lock
+        FakeResult(),  # recipient lock
+        FakeResult(rows=[]),  # first, non-blocking candidate pass
+        FakeResult(rows=[row]),  # blocking retry obtains the released DID
+        FakeResult(rows=[{"daily_sms_sent": 1, "last_reset_date": "2026-12-26"}]),
+        FakeResult(),  # sticky route upsert
+        FakeResult(),  # last_assigned_at update
+    ])
+
+    selected = await select_sender(
+        session,
+        "00000000-0000-4000-8000-000000000001",
+        "+48500100203",
+        PoolStrategy.round_robin,
+    )
+
+    assert selected["id"] == row["id"]
+    assert "FOR UPDATE OF n SKIP LOCKED" in session.calls[2][0]
+    assert "FOR UPDATE OF n SKIP LOCKED" not in session.calls[3][0]
