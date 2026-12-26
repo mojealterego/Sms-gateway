@@ -209,6 +209,12 @@ class WebRtcTokenResponse(APIModel):
     turn_credential: str
     ttl_seconds: int = Field(ge=1, le=86400)
     allowed_clips: list[dict[str, Any]]
+    # Compatibility fields retained for clients using the previous token envelope.
+    token: str
+    expires_at: datetime
+    sip_wss_url: str
+    mode: str
+    turn: dict[str, Any]
 
 
 class VoiceCallRequest(APIModel):
