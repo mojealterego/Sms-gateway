@@ -906,12 +906,15 @@ async def _ingest_mo_message(
                   UPDATE consent_registry
                   SET status='WITHDRAWN',
                       withdrawn_at=COALESCE(withdrawn_at,now()),
-                      withdrawn_source=COALESCE(withdrawn_source,'SMS_STOP')
+                      withdrawn_source=COALESCE(withdrawn_source,'SMS_STOP'),
+                      withdrawal_evidence_reference=COALESCE(
+                        withdrawal_evidence_reference,:message_id
+                      )
                   WHERE tenant_id=CAST(:tenant AS uuid)
                     AND recipient_e164=:recipient
                     AND purpose='MARKETING'
                     AND status='ACTIVE'
-                """),{"tenant":tenant,"recipient":sender})
+                """),{"tenant":tenant,"recipient":sender,"message_id":message_id})
 
             event_data={
                 "message_id":message_id,
