@@ -153,7 +153,7 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
         raise HTTPException(429,str(exc)) from exc
 
     try:
-        provider_ids=await jasmin.send_sms(payload.to,sender["e164_number"],calculated["text"],calculated["parts_count"])
+        provider_ids=await jasmin.send_sms(payload.to,sender["e164_number"],calculated["text"],calculated["parts_count"],coding=calculated["data_coding"],message_uuid=message_id)
         if len(provider_ids)!=calculated["parts_count"]:
             raise JasminError("Provider did not return one correlatable ID per SMS segment")
         response={"message_id":message_id,"thread_id":thread_id,"from":sender["e164_number"],
