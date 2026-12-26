@@ -47,9 +47,12 @@ interface SmsSubmissionPayload {
   stripDiacritics: boolean;
 }
 
+type SmsSubmissionMetadata = Omit<SmsSubmissionPayload, "body">;
+
 interface PendingSmsSubmission {
   idempotencyKey: string;
   fingerprint: string;
+  metadata: SmsSubmissionMetadata;
   payload: SmsSubmissionPayload | null;
 }
 
@@ -62,8 +65,25 @@ function readPendingSmsSubmission(): PendingSmsSubmission | null {
       return null;
     }
     const value: unknown = JSON.parse(raw);
+    if (!isRecord(value) || !isRecord(value.metadata)) {
+      window.sessionStorage.removeItem(PENDING_SMS_STORAGE_KEY);
+      return null;
+    }
+
+    const metadata = value.metadata;
+    const validMetadata =
+      typeof metadata.to === "string" &&
+      (metadata.purpose === "SERVICE" || metadata.purpose === "MARKETING") &&
+      (
+        metadata.poolStrategy === "sticky" ||
+        metadata.poolStrategy === "pinned_number_id" ||
+        metadata.poolStrategy === "round_robin"
+      ) &&
+      (typeof metadata.pinnedNumberId === "string" || metadata.pinnedNumberId === null) &&
+      typeof metadata.stripDiacritics === "boolean";
+
     if (
-      !isRecord(value) ||
+      !validMetadata ||
       typeof value.idempotencyKey !== "string" ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.idempotencyKey) ||
       typeof value.fingerprint !== "string" ||
@@ -72,9 +92,17 @@ function readPendingSmsSubmission(): PendingSmsSubmission | null {
       window.sessionStorage.removeItem(PENDING_SMS_STORAGE_KEY);
       return null;
     }
+
     return {
       idempotencyKey: value.idempotencyKey,
       fingerprint: value.fingerprint,
+      metadata: {
+        to: metadata.to,
+        purpose: metadata.purpose,
+        poolStrategy: metadata.poolStrategy,
+        pinnedNumberId: metadata.pinnedNumberId,
+        stripDiacritics: metadata.stripDiacritics,
+      },
       payload: null,
     };
   } catch {
@@ -89,6 +117,7 @@ function persistPendingSmsSubmission(value: PendingSmsSubmission): void {
       JSON.stringify({
         idempotencyKey: value.idempotencyKey,
         fingerprint: value.fingerprint,
+        metadata: value.metadata,
       }),
     );
   } catch {
@@ -532,12 +561,14 @@ export default function App() {
     }
 
     const currentPayload: SmsSubmissionPayload = {
-      to: toInput,
+      ...(pendingSmsSubmission?.metadata ?? {
+        to: toInput,
+        purpose: smsPurpose,
+        poolStrategy: strategy,
+        pinnedNumberId: strategy === "pinned_number_id" ? pinnedNumberId : null,
+        stripDiacritics: stripPolish,
+      }),
       body: smsBody,
-      purpose: smsPurpose,
-      poolStrategy: strategy,
-      pinnedNumberId: strategy === "pinned_number_id" ? pinnedNumberId : null,
-      stripDiacritics: stripPolish,
     };
     const payload = pendingSmsSubmission?.payload ?? currentPayload;
 
@@ -572,11 +603,25 @@ export default function App() {
         ? {
             ...pendingSmsSubmission,
             fingerprint,
+            metadata: {
+              to: payload.to,
+              purpose: payload.purpose,
+              poolStrategy: payload.poolStrategy,
+              pinnedNumberId: payload.pinnedNumberId,
+              stripDiacritics: payload.stripDiacritics,
+            },
             payload,
           }
         : {
             idempotencyKey: createClientIdempotencyKey(),
             fingerprint,
+            metadata: {
+              to: payload.to,
+              purpose: payload.purpose,
+              poolStrategy: payload.poolStrategy,
+              pinnedNumberId: payload.pinnedNumberId,
+              stripDiacritics: payload.stripDiacritics,
+            },
             payload,
           };
 
@@ -1003,7 +1048,8 @@ export default function App() {
   }
 
   const smsExceedsSegmentLimit = segmentEstimate.parts > MAX_SMS_PARTS;
-  const smsControlsLocked = pendingSmsSubmission !== null && pendingSmsSubmission.payload !== null;
+  const smsControlsLocked = pendingSmsSubmission !== null;
+  const smsBodyLocked = pendingSmsSubmission !== null && pendingSmsSubmission.payload !== null;
   const smsRetryNeedsRestore = pendingSmsSubmission !== null && pendingSmsSubmission.payload === null;
   const canSendSms = apiKey.length > 0 && loadState !== "Loading" && !smsExceedsSegmentLimit;
   const canCall =
@@ -1169,7 +1215,7 @@ export default function App() {
                 <input
                   id="smsTo"
                   inputMode="tel"
-                  value={pendingSmsSubmission?.payload?.to ?? toInput}
+                  value={pendingSmsSubmission?.payload?.to ?? pendingSmsSubmission?.metadata.to ?? toInput}
                   onChange={(event) => setToInput(event.target.value)}
                   disabled={smsControlsLocked}
                   placeholder="+48500100200 lub 9 cyfr"
@@ -1177,7 +1223,7 @@ export default function App() {
                 />
                 <select
                   aria-label="Strategia wyboru numeru nadawczego"
-                  value={pendingSmsSubmission?.payload?.poolStrategy ?? strategy}
+                  value={pendingSmsSubmission?.payload?.poolStrategy ?? pendingSmsSubmission?.metadata.poolStrategy ?? strategy}
                   onChange={(event) => setStrategy(event.target.value as typeof strategy)}
                   disabled={smsControlsLocked}
                 >
@@ -1188,12 +1234,18 @@ export default function App() {
                 {strategy === "pinned_number_id" && (
                   <select
                     aria-label="Numer nadawczy"
-                    value={pendingSmsSubmission?.payload?.pinnedNumberId ?? pinnedNumberId}
+                    value={pendingSmsSubmission?.payload?.pinnedNumberId ?? pendingSmsSubmission?.metadata.pinnedNumberId ?? pinnedNumberId}
                     onChange={(event) => setPinnedNumberId(event.target.value)}
                     disabled={smsControlsLocked}
                     required
                   >
                     <option value="">Wybierz numer…</option>
+                    {pendingSmsSubmission?.metadata.pinnedNumberId &&
+                      !activeNumbers.some((number) => number.id === pendingSmsSubmission.metadata.pinnedNumberId) && (
+                        <option value={pendingSmsSubmission.metadata.pinnedNumberId}>
+                          Pierwotny numer nadawczy ({pendingSmsSubmission.metadata.pinnedNumberId})
+                        </option>
+                      )}
                     {activeNumbers.filter((number) => number.capabilities.sms_mt && number.verified_at).map((number) => (
                       <option key={number.id} value={number.id}>{number.e164_number}</option>
                     ))}
@@ -1204,7 +1256,7 @@ export default function App() {
               <label htmlFor="smsPurpose">Rodzaj wiadomości</label>
               <select
                 id="smsPurpose"
-                value={pendingSmsSubmission?.payload?.purpose ?? smsPurpose}
+                value={pendingSmsSubmission?.payload?.purpose ?? pendingSmsSubmission?.metadata.purpose ?? smsPurpose}
                 onChange={(event) => setSmsPurpose(event.target.value as SmsPurpose)}
                 disabled={smsControlsLocked}
               >
@@ -1219,7 +1271,7 @@ export default function App() {
                 maxLength={MAX_SMS_LENGTH}
                 value={pendingSmsSubmission?.payload?.body ?? smsBody}
                 onChange={(event) => setSmsBody(event.target.value)}
-                disabled={smsControlsLocked}
+                disabled={smsBodyLocked}
                 placeholder="Treść wiadomości (maksymalnie 1530 jednostek UTF-16)"
                 required
               />
@@ -1229,7 +1281,7 @@ export default function App() {
                   <input
                     type="checkbox"
                     style={{ width: "auto" }}
-                    checked={pendingSmsSubmission?.payload?.stripDiacritics ?? stripPolish}
+                    checked={pendingSmsSubmission?.payload?.stripDiacritics ?? pendingSmsSubmission?.metadata.stripDiacritics ?? stripPolish}
                     onChange={(event) => setStripPolish(event.target.checked)}
                     disabled={smsControlsLocked}
                   />
