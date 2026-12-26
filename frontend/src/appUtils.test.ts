@@ -3,6 +3,7 @@ import {
   countSmsSegments,
   createClientIdempotencyKey,
   normalizeRecipientForThread,
+  serializeSmsSubmissionFingerprint,
   stripPolishDiacritics,
 } from "./appUtils";
 
@@ -81,6 +82,55 @@ describe("client idempotency keys", () => {
   it("generates RFC 4122 version-4 UUID values", () => {
     expect(createClientIdempotencyKey()).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+  });
+});
+
+
+describe("SMS retry fingerprint serialization", () => {
+  it("uses a stable property order regardless of source object construction", () => {
+    const first = {
+      to: "+48500100200",
+      body: "Potwierdzenie",
+      purpose: "SERVICE" as const,
+      poolStrategy: "pinned_number_id" as const,
+      pinnedNumberId: "22222222-2222-4222-8222-222222222222",
+      stripDiacritics: false,
+    };
+
+    const metadata = {
+      stripDiacritics: false,
+      pinnedNumberId: "22222222-2222-4222-8222-222222222222",
+      poolStrategy: "pinned_number_id" as const,
+      purpose: "SERVICE" as const,
+      to: "+48500100200",
+    };
+
+    const restored = {
+      ...metadata,
+      body: "Potwierdzenie",
+    };
+
+    expect(serializeSmsSubmissionFingerprint(first)).toBe(
+      serializeSmsSubmissionFingerprint(restored),
+    );
+  });
+
+  it("changes the fingerprint input when SMS content or recipient changes", () => {
+    const base = {
+      to: "+48500100200",
+      body: "Potwierdzenie",
+      purpose: "SERVICE" as const,
+      poolStrategy: "sticky" as const,
+      pinnedNumberId: null,
+      stripDiacritics: false,
+    };
+
+    expect(serializeSmsSubmissionFingerprint({ ...base, body: "Inna treść" })).not.toBe(
+      serializeSmsSubmissionFingerprint(base),
+    );
+    expect(serializeSmsSubmissionFingerprint({ ...base, to: "+48600100200" })).not.toBe(
+      serializeSmsSubmissionFingerprint(base),
     );
   });
 });
