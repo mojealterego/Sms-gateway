@@ -11,3 +11,4 @@ node_modules/
 dist/
 coverage/
 *.log
+\n# TLS certificates and private keys must never be committed.\nsecrets/\n*.key\n*.pem\n
