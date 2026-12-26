@@ -188,6 +188,18 @@ class Settings(BaseSettings):
             if len(value) < 32 or any(marker in value.lower() for marker in weak_markers):
                 raise ValueError(f"{name} must be a unique production secret of at least 32 characters")
 
+        rabbit = urlsplit(self.rabbitmq_url)
+        rabbit_password = rabbit.password or ""
+        if (
+            not rabbit.username
+            or rabbit.username.lower() == "guest"
+            or len(rabbit_password) < 32
+            or any(marker in rabbit_password.lower() for marker in weak_markers)
+        ):
+            raise ValueError(
+                "RABBITMQ_URL must use a non-guest username and a unique password of at least 32 characters in production"
+            )
+
         if self.jasmin_mode == "http" and len(reveal_secret(self.jasmin_password)) < 16:
             raise ValueError("JASMIN_PASSWORD must contain at least 16 characters in HTTP mode")
         if self.freeswitch_mode == "esl" and len(reveal_secret(self.freeswitch_password)) < 16:
