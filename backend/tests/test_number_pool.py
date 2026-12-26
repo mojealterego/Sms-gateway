@@ -253,3 +253,46 @@ async def test_rotation_fails_without_replacement_before_moving_routes():
 
     assert len(session.calls) == 4
     assert not any("status = 'QUARANTINE'" in sql for sql, _ in session.calls)
+
+
+@pytest.mark.asyncio
+async def test_daily_counter_reservation_is_atomic_and_uses_segment_count():
+    from app.number_pool import increment_daily_sent
+
+    session = FakeSession([
+        FakeResult(rows=[{
+            "id": UUID("f4f4f4f4-1111-4111-8111-111111111111"),
+            "daily_sms_sent": 7,
+            "last_reset_date": "2026-12-26",
+            "daily_sms_cap": 2000,
+        }])
+    ])
+
+    await increment_daily_sent(
+        session,
+        "00000000-0000-4000-8000-000000000001",
+        "f4f4f4f4-1111-4111-8111-111111111111",
+        3,
+    )
+
+    sql, params = session.calls[0]
+    assert "daily_sms_sent = CASE" in sql
+    assert "last_reset_date < CURRENT_DATE" in sql
+    assert "daily_sms_sent + :parts_count" in sql
+    assert "daily_sms_sent <= daily_sms_cap" not in sql
+    assert params["parts_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_daily_counter_rejects_invalid_segment_count_without_database_access():
+    from app.number_pool import increment_daily_sent
+
+    session = FakeSession([])
+    with pytest.raises(ValueError):
+        await increment_daily_sent(
+            session,
+            "00000000-0000-4000-8000-000000000001",
+            "f4f4f4f4-1111-4111-8111-111111111111",
+            0,
+        )
+    assert session.calls == []
