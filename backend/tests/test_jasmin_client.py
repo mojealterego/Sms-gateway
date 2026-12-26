@@ -59,6 +59,9 @@ async def test_http_submission_sends_coding_dlr_level_and_correlation_tag(monkey
     assert form["coding"] == ["8"]
     assert form["dlr-level"] == ["3"]
     assert form["tags"] == [MESSAGE_UUID]
+    from urllib.parse import urlsplit, parse_qs
+    callback = parse_qs(urlsplit(form["dlr-url"][0]).query)
+    assert callback["token"]
     assert form["password"] == ["test-password"]
 
 
