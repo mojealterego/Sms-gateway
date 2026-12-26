@@ -21,6 +21,15 @@ WEBHOOK_SEND_TIMEOUT_SECONDS = 5.0
 WEBHOOK_CLAIM_LEASE_SECONDS = 600
 
 
+def webhook_retry_delay(attempt: int, *, permanent: bool = False) -> int:
+    """Return bounded retry delay; permanent policy failures are parked."""
+    if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+        raise ValueError("attempt must be a positive integer")
+    if permanent or attempt >= WEBHOOK_MAX_ATTEMPTS:
+        return 365 * 24 * 60 * 60
+    return min(3600, 5 * (2 ** min(attempt - 1, 10)))
+
+
 async def expire_stale_messages() -> int:
     """Finalize old messages and prevent stale queued work from being sent later."""
     async with SessionLocal() as session:
@@ -305,11 +314,8 @@ async def _complete_webhook_delivery(event_id: str) -> None:
 
 async def _schedule_webhook_retry(event: dict[str, Any], error: Exception) -> None:
     attempt = int(event["attempts"])
-    delay_seconds = (
-        min(3600, 5 * (2 ** min(attempt - 1, 10)))
-        if attempt < WEBHOOK_MAX_ATTEMPTS
-        else 365 * 24 * 60 * 60
-    )
+    permanent = isinstance(error, SecurityError)
+    delay_seconds = webhook_retry_delay(attempt, permanent=permanent)
     error_code = type(error).__name__[:64]
     async with SessionLocal() as session:
         async with session.begin():
@@ -317,6 +323,7 @@ async def _schedule_webhook_retry(event: dict[str, Any], error: Exception) -> No
                 text("""
                     UPDATE webhook_outbox
                     SET last_error = :error_code,
+                        attempts = CASE WHEN :permanent THEN :max_attempts ELSE attempts END,
                         next_attempt_at = now() + make_interval(secs => :delay)
                     WHERE id = CAST(:id AS uuid)
                       AND delivered_at IS NULL
@@ -324,6 +331,8 @@ async def _schedule_webhook_retry(event: dict[str, Any], error: Exception) -> No
                 {
                     "error_code": error_code,
                     "delay": delay_seconds,
+                    "permanent": permanent,
+                    "max_attempts": WEBHOOK_MAX_ATTEMPTS,
                     "id": str(event["id"]),
                 },
             )
