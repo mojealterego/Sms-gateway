@@ -10,6 +10,20 @@ const sipState = vi.hoisted(() => ({
 }));
 
 vi.mock("sip.js", () => {
+  const mockRegistererState = {
+    Initial: "Initial",
+    Registered: "Registered",
+    Unregistered: "Unregistered",
+    Terminated: "Terminated",
+  };
+  const mockSessionState = {
+    Initial: "Initial",
+    Establishing: "Establishing",
+    Established: "Established",
+    Terminating: "Terminating",
+    Terminated: "Terminated",
+  };
+
   class MockUserAgent {
     static makeURI(value: string) {
       const match = /^sip:([^@]+)@([^;?]+)$/i.exec(value);
@@ -35,7 +49,7 @@ vi.mock("sip.js", () => {
   }
 
   class MockRegisterer {
-    state = RegistererState.Initial;
+    state = mockRegistererState.Initial;
     stateChange = {
       listeners: [] as Array<(state: string) => void>,
       addListener(listener: (state: string) => void) {
@@ -52,13 +66,13 @@ vi.mock("sip.js", () => {
       if (sipState.registrationFails) {
         throw new Error("SIP registration rejected");
       }
-      this.state = RegistererState.Registered;
-      this.stateChange.emit(RegistererState.Registered);
+      this.state = mockRegistererState.Registered;
+      this.stateChange.emit(mockRegistererState.Registered);
     });
 
     unregister = vi.fn(async () => {
-      this.state = RegistererState.Unregistered;
-      this.stateChange.emit(RegistererState.Unregistered);
+      this.state = mockRegistererState.Unregistered;
+      this.stateChange.emit(mockRegistererState.Unregistered);
     });
 
     constructor(_userAgent: unknown) {
@@ -69,8 +83,8 @@ vi.mock("sip.js", () => {
   return {
     UserAgent: MockUserAgent,
     Registerer: MockRegisterer,
-    RegistererState,
-    SessionState,
+    RegistererState: mockRegistererState,
+    SessionState: mockSessionState,
   };
 });
 
@@ -100,7 +114,7 @@ interface FakeInvitation {
 }
 
 function createInvitation(): FakeInvitation {
-  let state = SessionState.Initial;
+  let state = mockSessionState.Initial;
   const listeners: Array<(nextState: SessionState) => void> = [];
   const track: FakeAudioTrack = { kind: "audio", enabled: true };
   const remoteStream = { id: "remote-stream" } as unknown as MediaStream;
@@ -128,15 +142,15 @@ function createInvitation(): FakeInvitation {
       sendDtmf,
     },
     accept: vi.fn(async () => {
-      state = SessionState.Established;
+      state = mockSessionState.Established;
       listeners.forEach((listener) => listener(state));
     }),
     reject: vi.fn(async () => {
-      state = SessionState.Terminated;
+      state = mockSessionState.Terminated;
       listeners.forEach((listener) => listener(state));
     }),
     bye: vi.fn(async () => {
-      state = SessionState.Terminated;
+      state = mockSessionState.Terminated;
       listeners.forEach((listener) => listener(state));
     }),
   } as unknown as Invitation;
