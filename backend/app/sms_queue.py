@@ -447,7 +447,7 @@ async def process_sms_job(message_id: str) -> None:
 
 
 async def run_sms_outbound_worker(stop: asyncio.Event) -> None:
-    """Consume durable SMS jobs; invalid envelopes are routed to the DLQ."""
+    """Consume durable SMS jobs; malformed envelopes go to DLQ, transient errors requeue."""
     while not stop.is_set():
         try:
             await queue_broker.connect()
@@ -459,9 +459,36 @@ async def run_sms_outbound_worker(stop: asyncio.Event) -> None:
                 async for message in iterator:
                     if stop.is_set():
                         break
-                    async with message.process(requeue=False):
+                    try:
                         message_id = parse_sms_job(message.body)
+                    except ValueError as exc:
+                        logger.warning(
+                            "sms_queue_invalid_message error_type=%s",
+                            type(exc).__name__,
+                        )
+                        await message.reject(requeue=False)
+                        continue
+
+                    try:
                         await process_sms_job(message_id)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        # If the DB claim did not commit, redelivery can safely
+                        # claim the PUBLISHED row. If it did commit, PROCESSING
+                        # prevents a second provider submission.
+                        logger.warning(
+                            "sms_queue_job_processing_failed message_id=%s error_type=%s",
+                            message_id,
+                            type(exc).__name__,
+                        )
+                        await message.nack(requeue=True)
+                        try:
+                            await asyncio.wait_for(stop.wait(), timeout=2.0)
+                        except asyncio.TimeoutError:
+                            pass
+                    else:
+                        await message.ack()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -473,7 +500,6 @@ async def run_sms_outbound_worker(stop: asyncio.Event) -> None:
                 await asyncio.wait_for(stop.wait(), timeout=2.0)
             except asyncio.TimeoutError:
                 continue
-
 
 async def reconcile_stale_sms_jobs() -> int:
     """Fail closed on jobs stuck before enqueue or after a possibly accepted send."""
