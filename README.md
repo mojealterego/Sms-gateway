@@ -92,6 +92,7 @@ Kod API używa obecnie jednego DEFAULT_TENANT_ID i jednego klucza API. Przed wdr
 Wymagane dane od licencjonowanego dostawcy:
 - SMPP v3.4 bind_transceiver, adres/port, TLS, system_id/password, source TON/NPI, dozwolony source address i limity TPS;
 - mapowanie identyfikatorów SMSC do identyfikatorów segmentów i format callbacków DLR/MO;
+- identyfikatory `jasmin_msg_id` i `(carrier_id, smsc_msg_id)` muszą jednoznacznie wskazywać jeden rekord; callback z niejednoznaczną korelacją jest odrzucany zamiast aktualizować wiele wiadomości;
 - potwierdzenie, że konkretny numer obsługuje jednocześnie 2-way SMS i Voice;
 - SIP trunk, zakresy IP, dozwolone nagłówki identity, kodeki, kanały i zasady CLI;
 - dowody przydziału numerów oraz procedura weryfikacji KYC.
