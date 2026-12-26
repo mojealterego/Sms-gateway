@@ -148,7 +148,7 @@ class JCli:
             "already exists", "not found",
         )
         if any(item in lowered for item in failures):
-            raise RuntimeError(f"jCli rejected operation {command!r}: {response[-700:]}")
+            raise RuntimeError(f"jCli rejected operation {command!r}; response redacted to protect credentials.")
 
     def close(self):
         try:
