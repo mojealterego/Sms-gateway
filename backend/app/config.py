@@ -47,7 +47,8 @@ class Settings(BaseSettings):
     jasmin_username: str = "gateway"
     jasmin_password: SecretStr = SecretStr("")
     jasmin_source_addr: str = "PL-GW"
-    jasmin_dlr_url: str = "http://localhost:8000/internal/jasmin/dlr"
+    jasmin_dlr_url: str = "http://localhost:8000/internal/jasmin/native-dlr"
+    jasmin_dlr_token: SecretStr = SecretStr("local-dev-jasmin-dlr-token-change-before-production")
 
     # FreeSWITCH / SIP.
     freeswitch_mode: Literal["simulator", "esl"] = "simulator"
@@ -166,6 +167,8 @@ class Settings(BaseSettings):
 
         if self.jasmin_mode == "http" and len(reveal_secret(self.jasmin_password)) < 16:
             raise ValueError("JASMIN_PASSWORD must contain at least 16 characters in HTTP mode")
+        if self.jasmin_mode == "http" and len(reveal_secret(self.jasmin_dlr_token)) < 32:
+            raise ValueError("JASMIN_DLR_TOKEN must contain at least 32 characters in HTTP mode")
         if self.freeswitch_mode == "esl" and len(reveal_secret(self.freeswitch_password)) < 16:
             raise ValueError("FREESWITCH_PASSWORD must contain at least 16 characters in ESL mode")
 
