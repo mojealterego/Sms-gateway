@@ -921,18 +921,20 @@ async def _ingest_mo_message(
     async with SessionLocal() as db:
         async with db.begin():
             query=await db.execute(text("""
-              SELECT id,tenant_id,capabilities
+              SELECT number_pool.id,number_pool.tenant_id,number_pool.capabilities
               FROM number_pool
-              JOIN tenants ON tenants.id=number_pool.tenant_id AND tenants.status='ACTIVE'
-              WHERE e164_number=:did
-                AND status='ACTIVE'
-                AND verified_at IS NOT NULL
-                AND capabilities->>'sms_mo'='true'
+              JOIN tenants
+                ON tenants.id=number_pool.tenant_id
+               AND tenants.status='ACTIVE'
+              WHERE number_pool.e164_number=:did
+                AND number_pool.status='ACTIVE'
+                AND number_pool.verified_at IS NOT NULL
+                AND number_pool.capabilities->>'sms_mo'='true'
                 AND (
                     CAST(:expected_tenant AS uuid) IS NULL
-                    OR tenant_id=CAST(:expected_tenant AS uuid)
+                    OR number_pool.tenant_id=CAST(:expected_tenant AS uuid)
                 )
-              FOR UPDATE
+              FOR UPDATE OF number_pool
             """),{"did":destination,"expected_tenant":expected_tenant})
             number=query.mappings().first()
             if not number:
