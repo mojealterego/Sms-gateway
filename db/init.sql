@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS consent_registry (
     evidence_reference VARCHAR(256),
     granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     withdrawn_at TIMESTAMPTZ,
+    withdrawn_source VARCHAR(80),
+    withdrawal_evidence_reference VARCHAR(256),
     UNIQUE (tenant_id, recipient_e164, purpose),
     CHECK (
         (status = 'ACTIVE' AND withdrawn_at IS NULL)
