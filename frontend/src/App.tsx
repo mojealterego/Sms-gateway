@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   ApiClient,
+  type NumberCapabilities,
   type PoolNumber,
   type SmsMessageItem,
   type SmsPurpose,
@@ -113,6 +114,14 @@ export default function App() {
 
   const [newE164, setNewE164] = useState("");
   const [newCarrier, setNewCarrier] = useState("");
+  const [newSmppCid, setNewSmppCid] = useState("");
+  const [newSipTrunkId, setNewSipTrunkId] = useState("");
+  const [newCapabilities, setNewCapabilities] = useState<NumberCapabilities>({
+    sms_mt: false,
+    sms_mo: false,
+    voice_out: false,
+    voice_in: false,
+  });
   const [newDailyCap, setNewDailyCap] = useState("2000");
   const [poolActionId, setPoolActionId] = useState<string | null>(null);
 
@@ -507,19 +516,24 @@ export default function App() {
       setNotice("Dzienny limit musi wynosić od 10 do 500 000.");
       return;
     }
+    if ((newCapabilities.sms_mt || newCapabilities.sms_mo) && !newSmppCid.trim()) {
+      setNotice("Capabilities SMS wymagają identyfikatora konektora SMPP.");
+      return;
+    }
+    if ((newCapabilities.voice_out || newCapabilities.voice_in) && !newSipTrunkId.trim()) {
+      setNotice("Capabilities Voice wymagają identyfikatora trunku SIP.");
+      return;
+    }
 
     setPoolActionId("add");
     try {
       await api.addNumber({
         e164_number: newE164,
         carrier_id: newCarrier,
+        smpp_cid: newSmppCid.trim() || null,
+        sip_trunk_id: newSipTrunkId.trim() || null,
         daily_sms_cap: dailyCap,
-        capabilities: {
-          sms_mt: false,
-          sms_mo: false,
-          voice_out: false,
-          voice_in: false,
-        },
+        capabilities: newCapabilities,
       });
       setNewE164("");
       await loadAll(true);
@@ -1056,33 +1070,86 @@ export default function App() {
           <p className="muted" style={{ fontSize: 13 }}>
             Nowe numery są dodawane w QUARANTINE i bez aktywnych capabilities. Aktywacja wymaga niezależnego potwierdzenia własności operatora.
           </p>
-          <form onSubmit={handleAddNumber} className="row" style={{ marginBottom: 14, maxWidth: 850, flexWrap: "wrap" }}>
-            <input
-              value={newE164}
-              onChange={(event) => setNewE164(event.target.value)}
-              placeholder="+48500100200"
-              aria-label="Nowy numer E.164"
-              required
-            />
-            <input
-              value={newCarrier}
-              onChange={(event) => setNewCarrier(event.target.value)}
-              placeholder="carrier_id"
-              aria-label="Identyfikator operatora"
-              required
-            />
-            <input
-              type="number"
-              min={10}
-              max={500000}
-              value={newDailyCap}
-              onChange={(event) => setNewDailyCap(event.target.value)}
-              aria-label="Dzienny limit SMS"
-              required
-            />
-            <button type="submit" className="primary" disabled={!apiKey || poolActionId === "add"}>
-              {poolActionId === "add" ? "Dodawanie…" : "Dodaj numer"}
-            </button>
+          <form onSubmit={handleAddNumber} className="panel" style={{ marginBottom: 14 }}>
+            <div className="grid">
+              <div>
+                <label htmlFor="newE164">Numer E.164</label>
+                <input
+                  id="newE164"
+                  value={newE164}
+                  onChange={(event) => setNewE164(event.target.value)}
+                  placeholder="+48500100200"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="newCarrier">Identyfikator operatora</label>
+                <input
+                  id="newCarrier"
+                  value={newCarrier}
+                  onChange={(event) => setNewCarrier(event.target.value)}
+                  placeholder="carrier_id"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="newSmppCid">SMPP connector ID</label>
+                <input
+                  id="newSmppCid"
+                  value={newSmppCid}
+                  onChange={(event) => setNewSmppCid(event.target.value)}
+                  placeholder="Opcjonalny, wymagany dla SMS-MT/MO"
+                />
+              </div>
+              <div>
+                <label htmlFor="newSipTrunkId">SIP trunk ID</label>
+                <input
+                  id="newSipTrunkId"
+                  value={newSipTrunkId}
+                  onChange={(event) => setNewSipTrunkId(event.target.value)}
+                  placeholder="Opcjonalny, wymagany dla Voice"
+                />
+              </div>
+              <div>
+                <label htmlFor="newDailyCap">Dzienny limit SMS</label>
+                <input
+                  id="newDailyCap"
+                  type="number"
+                  min={10}
+                  max={500000}
+                  value={newDailyCap}
+                  onChange={(event) => setNewDailyCap(event.target.value)}
+                  required
+                />
+              </div>
+            </div>
+            <div className="row" style={{ flexWrap: "wrap", marginTop: 10 }}>
+              {([
+                ["sms_mt", "SMS MT"],
+                ["sms_mo", "SMS MO"],
+                ["voice_out", "Voice-out"],
+                ["voice_in", "Voice-in"],
+              ] as const).map(([key, label]) => (
+                <label key={key} className="row" style={{ width: "auto" }}>
+                  <input
+                    type="checkbox"
+                    style={{ width: "auto" }}
+                    checked={newCapabilities[key]}
+                    onChange={(event) => setNewCapabilities((current) => ({
+                      ...current,
+                      [key]: event.target.checked,
+                    }))}
+                  />
+                  {label}
+                </label>
+              ))}
+              <button type="submit" className="primary" disabled={!apiKey || poolActionId === "add"}>
+                {poolActionId === "add" ? "Dodawanie…" : "Dodaj numer"}
+              </button>
+            </div>
+            <small>
+              Capabilities są jedynie konfiguracją żądaną. Numer pozostaje w QUARANTINE do potwierdzenia własności operatora.
+            </small>
           </form>
 
           <div style={{ overflowX: "auto" }}>
