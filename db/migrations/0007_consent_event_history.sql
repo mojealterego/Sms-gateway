@@ -20,6 +20,56 @@ CREATE TABLE IF NOT EXISTS consent_events (
 CREATE INDEX IF NOT EXISTS ix_consent_events_history
     ON consent_events (tenant_id, recipient_e164, purpose, occurred_at DESC);
 
+-- Preserve the latest grant evidence already present on existing rows.
+INSERT INTO consent_events(
+    tenant_id, recipient_e164, purpose, event_type, legal_basis,
+    source, evidence_reference, occurred_at
+)
+SELECT
+    c.tenant_id, c.recipient_e164, c.purpose, 'GRANTED', c.legal_basis,
+    c.source, c.evidence_reference, c.granted_at
+FROM consent_registry c
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM consent_events e
+    WHERE e.tenant_id = c.tenant_id
+      AND e.recipient_e164 = c.recipient_e164
+      AND e.purpose = c.purpose
+      AND e.event_type = 'GRANTED'
+      AND e.occurred_at = c.granted_at
+      AND e.legal_basis IS NOT DISTINCT FROM c.legal_basis
+      AND e.source = c.source
+      AND e.evidence_reference IS NOT DISTINCT FROM c.evidence_reference
+);
+
+-- Also preserve the most recent withdrawal state when it exists.
+INSERT INTO consent_events(
+    tenant_id, recipient_e164, purpose, event_type, legal_basis,
+    source, evidence_reference, occurred_at
+)
+SELECT
+    c.tenant_id,
+    c.recipient_e164,
+    c.purpose,
+    'WITHDRAWN',
+    c.legal_basis,
+    COALESCE(c.withdrawn_source, 'LEGACY_BACKFILL'),
+    c.withdrawal_evidence_reference,
+    COALESCE(c.withdrawn_at, now())
+FROM consent_registry c
+WHERE c.status = 'WITHDRAWN'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM consent_events e
+      WHERE e.tenant_id = c.tenant_id
+        AND e.recipient_e164 = c.recipient_e164
+        AND e.purpose = c.purpose
+        AND e.event_type = 'WITHDRAWN'
+        AND e.occurred_at = COALESCE(c.withdrawn_at, now())
+        AND e.source = COALESCE(c.withdrawn_source, 'LEGACY_BACKFILL')
+        AND e.evidence_reference IS NOT DISTINCT FROM c.withdrawal_evidence_reference
+  );
+
 CREATE OR REPLACE FUNCTION prevent_consent_event_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
