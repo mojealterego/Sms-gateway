@@ -141,7 +141,7 @@ async def dlr_health_sweeper_once() -> dict[str, int]:
                     FROM sms_messages m
                     JOIN number_pool np ON np.id = m.number_id
                     WHERE m.direction = 'MT'
-                      AND m.agg_status IN ('DELIVRD', 'UNDELIV', 'EXPIRED', 'PARTIAL')
+                      AND m.agg_status IN ('DELIVRD', 'UNDELIV', 'EXPIRED', 'PARTIAL', 'FAILED')
                       AND m.created_at > now() - INTERVAL '24 hours'
                     GROUP BY m.number_id, m.tenant_id, np.e164_number, np.status
                     HAVING COUNT(*) >= 20
