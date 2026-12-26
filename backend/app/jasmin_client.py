@@ -3,6 +3,7 @@ import re
 import uuid
 import httpx
 from .config import reveal_secret,settings
+from .sms_utils import map_jasmin_dlr_status
 
 class JasminError(RuntimeError):
     pass
@@ -43,6 +44,4 @@ class JasminClient:
 
     @staticmethod
     def canonical_status(value:str)->str:
-        statuses={"DELIVERED":"DELIVRD","DELIVRD":"DELIVRD","ACCEPTD":"ENROUTE","ENROUTE":"ENROUTE",
-                  "EXPIRED":"EXPIRED","UNDELIV":"UNDELIV","REJECTD":"UNDELIV","DELETED":"UNDELIV"}
-        return statuses.get(value.strip().upper(),"UNKNOWN")
+        return map_jasmin_dlr_status(value)
