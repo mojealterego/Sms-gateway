@@ -537,6 +537,29 @@ describe("WebRtcPhone", () => {
     expect(sipState.userAgent).toBeUndefined();
   });
 
+  it("does not reconnect and silently clear an unresolved outbound originate", async () => {
+    vi.useFakeTimers();
+    const { phone } = await registerPhone();
+    await phone.call("+48600100200", "+48500100200");
+    await vi.advanceTimersByTimeAsync(45_000);
+
+    await expect(phone.connect(createToken())).rejects.toThrow("nierozstrzygnięte połączenie");
+    await expect(phone.call("+48600100300", "+48500100200")).rejects.toThrow("prowadzi już rozmowę");
+
+    await phone.disconnect();
+  });
+
+  it("does not reconnect over an active SIP session", async () => {
+    const { phone, userAgent } = await registerPhone();
+    const incoming = createInvitation();
+    await deliverInvite(userAgent, incoming.invitation);
+    await phone.answer();
+
+    await expect(phone.connect(createToken())).rejects.toThrow("aktywnej sesji SIP");
+
+    await phone.disconnect();
+  });
+
   it("cleans up the user agent when registration fails", async () => {
     sipState.registrationFails = true;
     const audio = createAudioElement();
