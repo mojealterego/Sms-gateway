@@ -183,3 +183,23 @@ async def test_click_to_call_esl_uses_agent_and_database_trunk(monkeypatch):
     assert "&bridge(sofia/gateway/pl_carrier/+48600100200)" in captured[0]
     assert "absolute_codec_string='PCMA,PCMU'" in captured[0]
     assert "sip_h_P-Asserted-Identity" not in captured[0]
+
+
+@pytest.mark.asyncio
+async def test_click_to_call_rejects_trunk_not_in_allowlist(monkeypatch):
+    monkeypatch.setattr(settings, "freeswitch_mode", "simulator")
+    monkeypatch.setattr(settings, "sip_allowed_trunks", "pl_carrier")
+    with pytest.raises(FreeSwitchError, match="not enabled"):
+        await FreeSwitchESL().originate_click_to_call(
+            "+48500100200", "+48600100200", "agent1001", "backup_carrier"
+        )
+
+
+@pytest.mark.asyncio
+async def test_click_to_call_rejects_invalid_sip_domain(monkeypatch):
+    monkeypatch.setattr(settings, "freeswitch_mode", "simulator")
+    monkeypatch.setattr(settings, "sip_domain", "pbx.example;api")
+    with pytest.raises(FreeSwitchError, match="SIP domain"):
+        await FreeSwitchESL().originate_click_to_call(
+            "+48500100200", "+48600100200", "agent1001", "pl_carrier"
+        )
