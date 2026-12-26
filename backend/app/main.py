@@ -22,6 +22,7 @@ from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .jasmin_dlr import JasminDlrError,parse_native_dlr
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
+from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
 from .schemas import (ConsentCreate,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
 from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
 from .sms_utils import calculate_segments,is_opt_out_message,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
@@ -739,14 +740,11 @@ async def _ingest_mo_message(
         destination=normalize_e164_pl(pool_e164)
     except HTTPException:
         raise
-    if not isinstance(content,str) or not content.strip() or len(content)>1530:
-        raise HTTPException(422,"Inbound SMS content must contain 1..1530 characters")
-
-    calculated=calculate_segments(content)
-    if calculated["parts_count"]>10:
-        raise HTTPException(422,"Inbound SMS exceeds the 10-part safety limit")
-
-    event_data=None
+    try:
+        prepared=prepare_inbound_sms(content)
+    except InboundSmsValidationError as exc:
+        raise HTTPException(422,str(exc)) from exc
+    calculated=prepared
     async with SessionLocal() as db:
         async with db.begin():
             query=await db.execute(text("""
@@ -770,7 +768,7 @@ async def _ingest_mo_message(
             number_id=number["id"]
             thread_id=str(uuid.uuid5(uuid.NAMESPACE_URL,tenant+":"+sender))
             message_id=str(uuid.uuid4())
-            opted_out=is_opt_out_message(calculated["text"])
+            opted_out=prepared["opted_out"]
             capabilities=number["capabilities"] or {}
 
             if capabilities.get("sms_mt") is True:
