@@ -1140,8 +1140,8 @@ async def webrtc_token(
 @app.get("/v1/voice/cdrs")
 async def list_voice_cdrs(tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
     result=await db.execute(text("""
-      SELECT call_uuid,direction,caller_e164,callee_e164,sip_hangup_code,
-             billsec,recording_uri,consent_basis,started_at,ended_at
+      SELECT call_uuid,direction,origination_status,caller_e164,callee_e164,
+             sip_hangup_code,billsec,recording_uri,consent_basis,started_at,ended_at
       FROM voice_cdrs
       WHERE tenant_id=CAST(:tenant AS uuid)
       ORDER BY started_at DESC,call_uuid DESC
@@ -1204,30 +1204,125 @@ async def resolve_inbound_call_route(
 
 
 @app.post("/v1/voice/calls")
-async def voice_call(payload:VoiceCallRequest,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
+async def voice_call(
+    payload:VoiceCallRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
     number=await verify_clip_ownership(db,tenant,payload.from_number_id)
     if payload.record:
-        raise HTTPException(409,"Call recording is disabled until consent, participant notice, access control and retention are implemented")
+        raise HTTPException(
+            409,
+            "Call recording is disabled until consent, participant notice, access control and retention are implemented",
+        )
     if payload.agent_ext not in settings.sip_allowed_agent_extensions_list:
         raise HTTPException(403,"SIP agent extension is not authorized for this gateway")
     if not number.get("sip_trunk_id"):
         raise HTTPException(503,"Verified voice number has no configured SIP trunk")
+
     await db.commit()
+    call_uuid=uuid.uuid4()
+    async with db.begin():
+        await db.execute(text("""
+          INSERT INTO voice_cdrs(
+            call_uuid,tenant_id,number_id,direction,origination_status,
+            caller_e164,callee_e164,consent_basis
+          )
+          VALUES(
+            :id,CAST(:tenant AS uuid),:number,'OUTBOUND','ORIGINATING',
+            :caller,:callee,:basis
+          )
+        """),{
+            "id":str(call_uuid),
+            "tenant":tenant,
+            "number":number["id"],
+            "caller":number["e164_number"],
+            "callee":payload.to,
+            "basis":payload.consent_basis,
+        })
+
     try:
         call=await freeswitch.originate_click_to_call(
-            number["e164_number"], payload.to, payload.agent_ext,
-            number.get("sip_trunk_id") or "", record=payload.record,
+            number["e164_number"],
+            payload.to,
+            payload.agent_ext,
+            number["sip_trunk_id"],
+            record=payload.record,
+            call_uuid=call_uuid,
         )
     except FreeSwitchError as exc:
+        # A provider rejection is definitive; a transport timeout after command
+        # submission is not. Keep uncertain calls open for reconciliation.
+        definite_failure=(
+            "rejected call originate" in str(exc).lower()
+            or "authentication failed" in str(exc).lower()
+            or "password missing" in str(exc).lower()
+            or "control characters" in str(exc).lower()
+        )
+        async with db.begin():
+            await db.execute(text("""
+              UPDATE voice_cdrs
+              SET origination_status=:status,
+                  sip_hangup_code=CASE WHEN :failed THEN 503 ELSE NULL END,
+                  ended_at=CASE WHEN :failed THEN now() ELSE NULL END
+              WHERE call_uuid=:id
+                AND origination_status='ORIGINATING'
+            """),{
+                "id":str(call_uuid),
+                "status":"FAILED" if definite_failure else "UNKNOWN",
+                "failed":definite_failure,
+            })
         raise HTTPException(503,str(exc)) from exc
-    call_id=uuid.UUID(call.removeprefix("SIM-CALL-").removeprefix("FS-CALL-")) if call.startswith(("SIM-CALL-","FS-CALL-")) else uuid.uuid4()
-    await db.execute(text("""
-      INSERT INTO voice_cdrs(call_uuid,tenant_id,number_id,direction,caller_e164,callee_e164,consent_basis)
-      VALUES(:id,:tenant,:number,'OUTBOUND',:caller,:callee,:basis)
-    """),{"id":str(call_id),"tenant":tenant,"number":number["id"],
-          "caller":number["e164_number"],"callee":payload.to,"basis":payload.consent_basis})
-    await db.commit()
-    return {"call_uuid":call,"status":"ORIGINATING","from":number["e164_number"],"to":payload.to}
+    except Exception as exc:
+        async with db.begin():
+            await db.execute(text("""
+              UPDATE voice_cdrs
+              SET origination_status='UNKNOWN'
+              WHERE call_uuid=:id
+                AND origination_status='ORIGINATING'
+            """),{"id":str(call_uuid)})
+        logger.error(
+            "voice_origination_unexpected call_uuid=%s error_type=%s",
+            str(call_uuid),
+            type(exc).__name__,
+        )
+        raise HTTPException(503,"Voice origination outcome is uncertain; inspect CDR before retry") from exc
+
+    returned_uuid=None
+    for prefix in ("SIM-CALL-","FS-CALL-"):
+        if call.startswith(prefix):
+            try:
+                returned_uuid=uuid.UUID(call[len(prefix):])
+            except ValueError:
+                returned_uuid=None
+            break
+    if returned_uuid != call_uuid:
+        async with db.begin():
+            await db.execute(text("""
+              UPDATE voice_cdrs
+              SET origination_status='UNKNOWN'
+              WHERE call_uuid=:id
+                AND origination_status='ORIGINATING'
+            """),{"id":str(call_uuid)})
+        raise HTTPException(502,"FreeSWITCH returned an unexpected call identifier; inspect CDR before retry")
+
+    async with db.begin():
+        await db.execute(text("""
+          UPDATE voice_cdrs
+          SET origination_status='ACCEPTED'
+          WHERE call_uuid=:id
+            AND origination_status='ORIGINATING'
+        """),{"id":str(call_uuid)})
+
+    event_data={
+        "call_uuid":str(call_uuid),
+        "status":"ORIGINATING",
+        "direction":"OUTBOUND",
+        "caller_e164":number["e164_number"],
+        "callee_e164":payload.to,
+    }
+    await ws_manager.publish(tenant,{"type":"call.started",**event_data})
+    return event_data
 
 @app.websocket("/v1/ws")
 async def websocket_endpoint(websocket:WebSocket,token:str):
