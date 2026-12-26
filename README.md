@@ -50,7 +50,7 @@ Dla istniejącej bazy wykonaj po backupie migrację `0003_number_pool_counters.s
 
     docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0003_number_pool_counters.sql
 
-Migracja odtwarza bieżące zużycie z `SUM(sms_messages.parts_count)`, zamiast zerować już wykorzystany limit. Nowe instalacje otrzymują wymagane kolumny bezpośrednio z `db/init.sql`.
+Migracja odtwarza bieżące zużycie z `SUM(sms_messages.parts_count) dla direction='MT'`, zamiast zerować już wykorzystany limit. Nowe instalacje otrzymują wymagane kolumny bezpośrednio z `db/init.sql`.
 
 ## Kontrakty
 
