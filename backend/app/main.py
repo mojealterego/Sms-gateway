@@ -437,6 +437,23 @@ async def create_consent(
             "source":payload.source,
             "evidence":payload.evidence_reference,
         })
+        await db.execute(text("""
+          INSERT INTO consent_events(
+            tenant_id,recipient_e164,purpose,event_type,legal_basis,
+            source,evidence_reference
+          )
+          VALUES(
+            CAST(:tenant AS uuid),:recipient,:purpose,'GRANTED',:basis,
+            :source,:evidence
+          )
+        """),{
+            "tenant":tenant,
+            "recipient":payload.recipient_e164,
+            "purpose":payload.purpose,
+            "basis":payload.legal_basis,
+            "source":payload.source,
+            "evidence":payload.evidence_reference,
+        })
         if payload.purpose=="MARKETING":
             # A fresh, evidenced marketing consent can explicitly clear a prior STOP
             # suppression; merely changing status without evidence cannot.
@@ -480,6 +497,21 @@ async def withdraw_consent(
             "source":payload.source,
             "evidence":payload.evidence_reference,
         })).first()
+        if updated is not None:
+            await db.execute(text("""
+              INSERT INTO consent_events(
+                tenant_id,recipient_e164,purpose,event_type,source,evidence_reference
+              )
+              VALUES(
+                CAST(:tenant AS uuid),:recipient,:purpose,'WITHDRAWN',:source,:evidence
+              )
+            """),{
+                "tenant":tenant,
+                "recipient":payload.recipient_e164,
+                "purpose":payload.purpose,
+                "source":payload.source,
+                "evidence":payload.evidence_reference,
+            })
         if updated is None:
             current=(await db.execute(text("""
               SELECT status
@@ -502,6 +534,29 @@ async def withdraw_consent(
         "already_withdrawn":already_withdrawn,
     }
 
+
+
+@app.get("/v1/consents/{recipient_e164}/history")
+async def get_consent_history(
+    recipient_e164:str,
+    limit:int=Query(default=100,ge=1,le=500),
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    recipient=normalize_e164_pl(recipient_e164)
+    rows=await db.execute(text("""
+      SELECT id,purpose,event_type,legal_basis,source,evidence_reference,occurred_at
+      FROM consent_events
+      WHERE tenant_id=CAST(:tenant AS uuid)
+        AND recipient_e164=:recipient
+      ORDER BY occurred_at DESC,id DESC
+      LIMIT :limit
+    """),{
+        "tenant":tenant,
+        "recipient":recipient,
+        "limit":limit,
+    })
+    return [dict(row) for row in rows.mappings().all()]
 
 
 @app.get("/v1/numbers",response_model=list[NumberPoolOut])
@@ -929,6 +984,19 @@ async def _ingest_mo_message(
                     AND purpose='MARKETING'
                     AND status='ACTIVE'
                 """),{"tenant":tenant,"recipient":sender,"message_id":message_id})
+                await db.execute(text("""
+                  INSERT INTO consent_events(
+                    tenant_id,recipient_e164,purpose,event_type,source,evidence_reference
+                  )
+                  VALUES(
+                    CAST(:tenant AS uuid),:recipient,'MARKETING','WITHDRAWN',
+                    'SMS_STOP',:evidence
+                  )
+                """),{
+                    "tenant":tenant,
+                    "recipient":sender,
+                    "evidence":message_id,
+                })
 
             event_data={
                 "message_id":message_id,
