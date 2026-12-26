@@ -113,7 +113,8 @@ Zgoda jest zapisywana per cel (\`MARKETING\`, \`SERVICE\`, \`VOICE_RECORDING\`).
 - GET /v1/voice/cdrs — tenant-scoped CDR.
 - POST /internal/jasmin/dlr — wewnętrzny callback DLR JSON z X-Jasmin-Signature: sha256=<HMAC-SHA256>.
 - POST /internal/jasmin/native-dlr — natywny callback Jasmin form-urlencoded, uwierzytelniany osobnym JASMIN_DLR_TOKEN; zwraca ACK/Jasmin po zatwierdzeniu transakcji.
-- POST /internal/jasmin/mo — callback MO JSON z podpisem HMAC-SHA256; natywne form-urlencoded wymaga osobnego adaptera.
+- POST /internal/jasmin/mo — callback MO JSON z podpisem HMAC-SHA256.
+- POST /internal/jasmin/native-mo — natywny callback MO form-urlencoded z osobnym `JASMIN_MO_TOKEN`; odpowiedź `ACK/Jasmin` następuje po zatwierdzeniu ingestu.
 - POST /v1/numbers/{number_id}/rotate — rotacja Sticky Sender.
 - POST /v1/consents — zapis lub odnowienie dowodu zgody.
 - POST /v1/consents/withdraw — wycofanie zgody dla konkretnego celu z zachowaniem dowodu.
@@ -133,7 +134,7 @@ Wymagane dane od licencjonowanego dostawcy:
 - SIP trunk, zakresy IP, dozwolone nagłówki identity, kodeki, kanały i zasady CLI;
 - dowody przydziału numerów oraz procedura weryfikacji KYC.
 
-infra/jasmin/bootstrap.sh konfiguruje grupę i użytkownika HTTP API, konektor(y) SMPP, filtr routingu, trasę MT oraz — wyłącznie po podaniu JASMIN_MO_CALLBACK_URL — konektor i trasę MO. Uruchom go ręcznie po starcie usług: docker compose exec jasmin bash /usr/local/bin/bootstrap-jasmin.sh. Wymaga JASMIN_JCLI_PASS zgodnego z admin_password w /etc/jasmin/jasmin.cfg oraz danych operatora SMPP. Skrypt nie drukuje haseł, sprawdza konflikty tras i zapisuje konfigurację przez persist. Failover jest konfigurowany tylko po podaniu kompletu danych łącza zapasowego. Callback MO musi wskazywać adapter zgodny z formatem HTTP Jasmin; bez adaptera trasa MO pozostaje wyłączona. Obecny endpoint backendu przyjmuje JSON z HMAC, więc nie należy kierować do niego bezpośrednio standardowego callbacku Jasmin. Również DLR wymaga adaptera, który normalizuje payload i podpisuje go HMAC. Pełne testy DLR per segment muszą być wykonane na trasie operatorskiej.
+infra/jasmin/bootstrap.sh konfiguruje grupę i użytkownika HTTP API, konektor(y) SMPP, filtr routingu, trasę MT oraz — wyłącznie po podaniu JASMIN_MO_CALLBACK_URL — konektor i trasę MO. Uruchom go ręcznie po starcie usług: docker compose exec jasmin bash /usr/local/bin/bootstrap-jasmin.sh. Wymaga JASMIN_JCLI_PASS zgodnego z admin_password w /etc/jasmin/jasmin.cfg oraz danych operatora SMPP. Skrypt nie drukuje haseł, sprawdza konflikty tras i zapisuje konfigurację przez persist. Failover jest konfigurowany tylko po podaniu kompletu danych łącza zapasowego. Po ustawieniu `JASMIN_MO_CALLBACK_URL` bootstrap konfiguruje natywny callback HTTP do `POST /internal/jasmin/native-mo` (form-urlencoded, osobny `JASMIN_MO_TOKEN`). URL powinien mieć postać `http://backend:8000/internal/jasmin/native-mo?token=<JASMIN_MO_TOKEN>` w prywatnej sieci Compose. Nie kieruj natywnego formularza do endpointu JSON/HMAC `/internal/jasmin/mo`. Token w query string wymaga redakcji parametrów URL w logach Jasmin, reverse proxy i access logach; nie udostępniaj portów callbacku publicznie. Również DLR wymaga adaptera, który normalizuje payload i podpisuje go HMAC. Pełne testy DLR per segment muszą być wykonane na trasie operatorskiej.
 
 Konfiguracja FreeSWITCH ma wartości konfiguracyjne wymagające zastąpienia danymi operatora. Compose nie uruchamia jeszcze serwera FreeSWITCH ani RTPEngine, dlatego obecna konfiguracja SIP/WebRTC nie jest pełnym, działającym torem głosowym.
 
