@@ -122,6 +122,8 @@ def parse_sms_job(body: bytes) -> str:
         raise ValueError("Malformed SMS queue message") from exc
     if not isinstance(payload, dict) or set(payload) != {"message_id"}:
         raise ValueError("Unexpected SMS queue message fields")
+    if not isinstance(payload["message_id"], str):
+        raise ValueError("SMS queue message_id must be a string")
     try:
         message_id = str(uuid.UUID(payload["message_id"]))
     except (ValueError, TypeError, AttributeError) as exc:
@@ -478,7 +480,7 @@ async def reconcile_stale_sms_jobs() -> int:
                         updated_at = now()
                     WHERE status = 'BLOCKED'
                       AND created_at < now() - INTERVAL '5 minutes'
-                    RETURNING message_id, tenant_id, webhook_url
+                    RETURNING message_id, tenant_id, webhook_url, last_error_code
                 """)
             )
             rows = blocked.mappings().all()
