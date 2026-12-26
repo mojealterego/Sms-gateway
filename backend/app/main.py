@@ -394,6 +394,7 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
             previous=matches[0]
             previous_status=previous["dlr_state"]
             effective_status=resolve_dlr_transition(previous_status,incoming_status)
+            status_changed = effective_status != previous_status
             await db.execute(text("""
               UPDATE sms_parts_dlr
               SET dlr_state=:status,
@@ -416,7 +417,7 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
 
             message_id=str(previous["message_id"])
             state=await refresh_sms_aggregate(db,message_id)
-            if effective_status != previous_status:
+            if status_changed:
                 await enqueue_sms_webhook(
                     db,
                     message_id,
@@ -430,15 +431,16 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
             tenant=state["tenant_id"]
             aggregate_status=state["agg_status"]
 
-    await ws_manager.publish(
-        tenant,
-        {
-            "type":"sms.dlr",
-            "message_id":message_id,
-            "status":effective_status,
-            "agg_status":aggregate_status,
-        },
-    )
+    if status_changed:
+        await ws_manager.publish(
+            tenant,
+            {
+                "type":"sms.dlr",
+                "message_id":message_id,
+                "status":effective_status,
+                "agg_status":aggregate_status,
+            },
+        )
     return {"ack":"accepted"}
 
 
@@ -464,6 +466,7 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
     message_id = None
     effective_status = incoming_status
     aggregate_status = None
+    status_changed = False
     async with SessionLocal() as db:
         async with db.begin():
             matches = (await db.execute(text("""
@@ -483,6 +486,7 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
                 previous = matches[0]
                 previous_status = previous["dlr_state"]
                 effective_status = resolve_dlr_transition(previous_status, incoming_status)
+                status_changed = effective_status != previous_status
                 message_id = str(previous["message_id"])
                 carrier_id = previous["carrier_id"]
 
@@ -539,7 +543,7 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
                 state = await refresh_sms_aggregate(db, message_id)
                 tenant = state["tenant_id"]
                 aggregate_status = state["agg_status"]
-                if effective_status != previous_status:
+                if status_changed:
                     await enqueue_sms_webhook(
                         db,
                         message_id,
@@ -555,15 +559,16 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
         # A DLR can race the /send result; return 503 so Jasmin retries later.
         raise HTTPException(503, "Jasmin message correlation is not ready; retry callback")
 
-    await ws_manager.publish(
-        tenant,
-        {
-            "type": "sms.dlr",
-            "message_id": message_id,
-            "status": effective_status,
-            "agg_status": aggregate_status,
-        },
-    )
+    if status_changed:
+        await ws_manager.publish(
+            tenant,
+            {
+                "type": "sms.dlr",
+                "message_id": message_id,
+                "status": effective_status,
+                "agg_status": aggregate_status,
+            },
+        )
     return "ACK/Jasmin"
 
 
