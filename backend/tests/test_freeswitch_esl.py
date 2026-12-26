@@ -135,7 +135,7 @@ async def test_click_to_call_simulator_uses_allowlisted_agent_and_number_trunk(m
     monkeypatch.setattr(settings, "sip_domain", "pbx.example.test")
     monkeypatch.setattr(settings, "sip_allowed_agent_extensions", "agent1001,agent1002")
     result = await FreeSwitchESL().originate_click_to_call(
-        "+48500100200", "+48600100200", "agent1001", "pl_primary_smpp"
+        "+48500100200", "+48600100200", "agent1001", "pl_carrier"
     )
     assert re.fullmatch(r"SIM-CALL-[0-9a-f-]{36}", result)
 
@@ -163,7 +163,7 @@ async def test_click_to_call_rejects_unsafe_trunk_and_recording(monkeypatch):
         )
     with pytest.raises(FreeSwitchError, match="recording is disabled"):
         await FreeSwitchESL().originate_click_to_call(
-            "+48500100200", "+48600100200", "agent1001", "pl_primary_smpp", record=True
+            "+48500100200", "+48600100200", "agent1001", "pl_carrier", record=True
         )
 
 
