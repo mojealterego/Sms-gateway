@@ -240,7 +240,8 @@ async def test_rotation_fails_without_replacement_before_moving_routes():
         FakeResult(),  # exclusive pool lock
         FakeResult(rows=[{"id": old_id, "status": "ACTIVE"}]),
         FakeResult(rows=[{"recipient_e164": "+48500100201"}]),
-        FakeResult(rows=[]),  # no eligible replacement
+        FakeResult(rows=[]),  # first, non-blocking replacement pass
+        FakeResult(rows=[]),  # blocking retry also confirms no replacement
     ])
 
     with pytest.raises(LookupError, match="No other active"):
@@ -251,7 +252,9 @@ async def test_rotation_fails_without_replacement_before_moving_routes():
             quarantine_current=True,
         )
 
-    assert len(session.calls) == 4
+    assert len(session.calls) == 5
+    assert "FOR UPDATE OF n SKIP LOCKED" in session.calls[3][0]
+    assert "FOR UPDATE OF n SKIP LOCKED" not in session.calls[4][0]
     assert not any("status = 'QUARANTINE'" in sql for sql, _ in session.calls)
 
 
