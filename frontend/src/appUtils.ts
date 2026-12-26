@@ -113,3 +113,26 @@ export function createClientIdempotencyKey(): string {
     hex.slice(10, 16).join(""),
   ].join("-");
 }
+
+
+export interface SmsSubmissionFingerprintPayload {
+  to: string;
+  body: string;
+  purpose: "SERVICE" | "MARKETING";
+  poolStrategy: "sticky" | "pinned_number_id" | "round_robin";
+  pinnedNumberId: string | null;
+  stripDiacritics: boolean;
+}
+
+export function serializeSmsSubmissionFingerprint(
+  payload: SmsSubmissionFingerprintPayload,
+): string {
+  return JSON.stringify({
+    to: payload.to,
+    body: payload.body,
+    purpose: payload.purpose,
+    poolStrategy: payload.poolStrategy,
+    pinnedNumberId: payload.pinnedNumberId,
+    stripDiacritics: payload.stripDiacritics,
+  });
+}
