@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   countSmsSegments,
+  createClientIdempotencyKey,
   normalizeRecipientForThread,
   stripPolishDiacritics,
 } from "./appUtils";
@@ -72,5 +73,14 @@ describe("SMS UI utilities", () => {
   it("does not rewrite unrelated or invalid input", () => {
     expect(normalizeRecipientForThread("+48600111222")).toBe("+48600111222");
     expect(normalizeRecipientForThread("abc")).toBe("abc");
+  });
+});
+
+
+describe("client idempotency keys", () => {
+  it("generates RFC 4122 version-4 UUID values", () => {
+    expect(createClientIdempotencyKey()).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
   });
 });
