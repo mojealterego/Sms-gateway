@@ -15,6 +15,8 @@ from app.dlr_state import aggregate_dlr_states, resolve_dlr_transition
         ("DELIVRD", "UNDELIV", "DELIVRD"),
         ("UNDELIV", "DELIVRD", "UNDELIV"),
         ("EXPIRED", "ENROUTE", "EXPIRED"),
+        ("EXPIRED", "DELIVRD", "DELIVRD"),
+        ("EXPIRED", "UNDELIV", "UNDELIV"),
         ("REJECTD", "DELIVRD", "REJECTD"),
     ],
 )
