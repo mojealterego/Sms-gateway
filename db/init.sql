@@ -208,6 +208,8 @@ CREATE TABLE IF NOT EXISTS voice_cdrs (
     number_id UUID NOT NULL REFERENCES number_pool(id),
     direction VARCHAR(8) NOT NULL
         CHECK (direction IN ('OUTBOUND', 'INBOUND')),
+    origination_status VARCHAR(16) NOT NULL DEFAULT 'ACCEPTED'
+        CHECK (origination_status IN ('ORIGINATING', 'ACCEPTED', 'FAILED', 'UNKNOWN')),
     caller_e164 VARCHAR(16) NOT NULL
         CHECK (caller_e164 ~ '^\+48[1-9][0-9]{8}$'),
     callee_e164 VARCHAR(16) NOT NULL
