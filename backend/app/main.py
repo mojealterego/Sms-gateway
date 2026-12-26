@@ -12,10 +12,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from redis.asyncio import Redis
 
 from .config import reveal_secret,settings
-from .db import SessionLocal,close_db,get_db
+from .db import SessionLocal,close_resources,get_db,get_redis,init_resources
 from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .number_pool import rotate_sender,select_sender
@@ -30,7 +29,6 @@ logger=logging.getLogger("gateway")
 bearer=HTTPBearer(auto_error=False)
 jasmin=JasminClient()
 freeswitch=FreeSwitchESL()
-redis_client=None
 limiter=None
 budget=None
 worker_stop=asyncio.Event()
@@ -44,25 +42,23 @@ async def require_api_key(credentials:HTTPAuthorizationCredentials|None=Depends(
 
 @asynccontextmanager
 async def lifespan(_:FastAPI):
-    global redis_client,limiter,budget,worker_task
-    redis_client=Redis.from_url(settings.redis_url,decode_responses=True)
+    global limiter,budget,worker_task
+    await init_resources()
+    redis_client=get_redis()
     limiter=SlidingWindowLimiter(redis_client)
     budget=BudgetGuard(redis_client)
-    try:
-        await redis_client.ping()
-    except Exception:
-        if settings.app_env=="production":
-            raise RuntimeError("Redis is mandatory in production")
-        logger.warning("redis_unavailable_local_mode")
     worker_stop.clear()
     worker_task=asyncio.create_task(expiry_loop(worker_stop))
-    yield
-    worker_stop.set()
-    if worker_task:
-        await worker_task
-    if redis_client:
-        await redis_client.aclose()
-    await close_db()
+    try:
+        yield
+    finally:
+        worker_stop.set()
+        try:
+            if worker_task:
+                await worker_task
+        finally:
+            worker_task=None
+            await close_resources()
 
 app=FastAPI(title="PL Telco Gateway",version="0.1.0",lifespan=lifespan)
 app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:8080","http://localhost:5173"],
@@ -76,8 +72,7 @@ async def health_live():
 @app.get("/health/ready")
 async def health_ready(db:AsyncSession=Depends(get_db)):
     await db.execute(text("SELECT 1"))
-    if redis_client:
-        await redis_client.ping()
+    await get_redis().ping()
     return {"status":"ready","sms_mode":settings.jasmin_mode,"voice_mode":settings.freeswitch_mode}
 
 @app.post("/v1/sms/send")
