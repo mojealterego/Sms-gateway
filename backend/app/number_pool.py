@@ -24,7 +24,7 @@ _ELIGIBLE_SMS_SELECT = """
       AND n.verified_at IS NOT NULL
       AND n.dlr_health_pct >= :minimum_health
       AND n.capabilities @> CAST('{"sms_mt": true}' AS jsonb)
-      AND (:exclude_id IS NULL OR n.id <> CAST(:exclude_id AS uuid))
+      AND (CAST(:exclude_id AS uuid) IS NULL OR n.id <> CAST(:exclude_id AS uuid))
       AND (
           SELECT count(*)
           FROM sms_messages AS s
