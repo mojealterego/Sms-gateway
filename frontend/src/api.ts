@@ -1,9 +1,11 @@
 const API_BASE = normalizeBaseUrl(
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8000",
+  ["http:", "https:"],
 );
 
 const WS_BASE = normalizeBaseUrl(
   import.meta.env.VITE_WS_BASE_URL || httpToWebSocketBase(API_BASE),
+  ["ws:", "wss:"],
 );
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -232,14 +234,14 @@ export class ApiClientError extends Error {
   }
 }
 
-function normalizeBaseUrl(value: string): string {
+function normalizeBaseUrl(value: string, allowedProtocols: readonly string[]): string {
   const trimmed = value.trim();
   if (!trimmed) {
     throw new Error("Adres API/WebSocket nie może być pusty.");
   }
 
   const url = new URL(trimmed);
-  if (!["http:", "https:", "ws:", "wss:"].includes(url.protocol)) {
+  if (!allowedProtocols.includes(url.protocol)) {
     throw new Error("Nieobsługiwany protokół adresu API/WebSocket.");
   }
 
@@ -351,8 +353,8 @@ export class ApiClient {
 
   constructor(apiKey: string, options: ApiClientOptions = {}) {
     this.apiKey = apiKey.trim();
-    this.apiBase = normalizeBaseUrl(options.apiBase ?? API_BASE);
-    this.wsBase = normalizeBaseUrl(options.wsBase ?? WS_BASE);
+    this.apiBase = normalizeBaseUrl(options.apiBase ?? API_BASE, ["http:", "https:"]);
+    this.wsBase = normalizeBaseUrl(options.wsBase ?? WS_BASE, ["ws:", "wss:"]);
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1_000 || this.timeoutMs > 120_000) {
