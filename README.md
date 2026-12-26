@@ -11,10 +11,10 @@ Własna aplikacja SMS 2-way + DLR + pula numerów +48 (Sticky Sender) oraz baza 
 | Kalkulator GSM-7/UCS-2 | zaimplementowany |
 | Idempotency-Key, HMAC callback, rate limit i budżet | podstawowa implementacja |
 | STOP / opt-out | STOP, STOP ALL, UNSUBSCRIBE |
-| Jasmin | symulator; adapter HTTP; bez potwierdzonego połączenia SMPP operatora |
+| Jasmin | adapter HTTP i symulator; asynchroniczna kolejka SMS + DLR; bez potwierdzonego połączenia SMPP operatora |
 | Kamailio / coturn / FreeSWITCH | pliki konfiguracyjne wymagające dopasowania |
 | RTPEngine i pełna terminacja WebRTC | nie są jeszcze wdrożone w Compose |
-| Webhook outbox | rekordy są zapisywane; worker dostarczający webhooki nie jest wdrożony |
+| Webhook outbox | trwały outbox, podpis HMAC, HTTPS, ponowienia z limitem i redakcja logów |
 | Administracja pulą numerów i kontami SIP | kolejny etap |
 | Multi-tenant auth | pojedynczy klucz API przypięty do tenant ID z konfiguracji |
 | Dual-Carrier HA, Prometheus/Grafana, failover | etap planowany, nieukończony |
@@ -51,6 +51,27 @@ Dla istniejącej bazy wykonaj po backupie migrację `0003_number_pool_counters.s
     docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0003_number_pool_counters.sql
 
 Migracja odtwarza bieżące zużycie z `SUM(sms_messages.parts_count) dla direction='MT'`, zamiast zerować już wykorzystany limit. Nowe instalacje otrzymują wymagane kolumny bezpośrednio z `db/init.sql`.
+
+
+## Asynchroniczna wysyłka SMS
+
+\`POST /v1/sms/send\` zapisuje wiadomość, rezerwację numeru, klucz idempotencji i rekord \`sms_outbound_outbox\` w PostgreSQL. Po przejściu limitów antyfraudowych rekord zmienia stan z \`BLOCKED\` na \`PENDING\`. Osobny publisher publikuje wyłącznie identyfikator wiadomości do trwałej kolejki RabbitMQ \`sms.outbound\`; wiadomość AMQP ma delivery mode \`PERSISTENT\`, a publisher confirms są włączone. Błędne koperty z kolejki trafiają do \`sms.outbound.dlq\`.
+
+API zwraca \`status=QUEUED\`. Aktualny stan należy odczytywać przez \`GET /v1/sms/{message_id}\` i zdarzenia WebSocket \`sms.status\`. Worker odczytuje treść i numer źródłowy z PostgreSQL, a nie z wiadomości AMQP. Nie inkrementuje ponownie \`daily_sms_sent\`: rezerwacja segmentów została już wykonana atomowo przez \`select_sender()\` w transakcji przyjęcia żądania.
+
+Worker zapisuje stan \`PROCESSING\` przed wywołaniem Jasmin. To świadomy wybór bezpieczeństwa: po niejednoznacznym timeout/awarii nie ponawia automatycznie wysyłki, bo API Jasmin nie zapewnia tu potwierdzonej idempotencji dostawcy. Wynik może zostać oznaczony jako \`UNKNOWN\` i wymagać sprawdzenia po stronie operatora. Awaria po przyjęciu SMS przez Jasmin, ale przed zatwierdzeniem identyfikatora DLR w PostgreSQL, również jest traktowana jako niejednoznaczna — bez automatycznego duplikowania SMS.
+
+Dla istniejącej bazy wykonaj backup, a następnie migracje w kolejności; migracja 0005 tworzy outbox asynchronicznej wysyłki:
+
+    docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0005_sms_outbound_outbox.sql
+
+Nowa instalacja otrzymuje tabelę z \`db/init.sql\`. Backend wymaga \`RABBITMQ_URL\` i oczekuje na healthcheck RabbitMQ przed startem.
+
+## DLR, kondycja numerów i webhooki
+
+Worker DLR oznacza nieotrzymane raporty po \`DLR_EXPIRY_HOURS\` (domyślnie 48 h), aktualizuje agregat wiadomości i liczy kondycję numerów w ruchu MT z ostatnich 24 godzin. Do oceny potrzeba minimum 20 zakończonych wiadomości. Numer aktywny poniżej \`DLR_QUARANTINE_THRESHOLD_PCT\` jest przenoszony do \`QUARANTINE\`; statusu \`DISABLED\` ani już zdegradowanych numerów worker nie reaktywuje.
+
+Webhooki nie są wysyłane bezpośrednio w ścieżce SMS. Zdarzenia są zapisywane w \`webhook_outbox\`, podpisywane HMAC-SHA256 i wysyłane przez osobnego workera z timeoutem, bez przekierowań i maksymalnie 10 prób z ograniczonym backoffem. Adres HTTPS jest ponownie sprawdzany pod kątem DNS/public IP przed dostarczeniem. Walidacja DNS i późniejsze połączenie HTTP nadal nie są przypięte do tego samego adresu IP; dla środowiska produkcyjnego wymagane jest dodatkowe ograniczenie egressu sieciowego do publicznych adresów i blokada dostępu do sieci prywatnych.
 
 ## Kontrakty
 
