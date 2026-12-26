@@ -59,6 +59,8 @@ def number_row(number_id="f4f4f4f4-1111-4111-8111-111111111111"):
         "carrier_id": "carrier-a",
         "dlr_health_pct": 99,
         "daily_sms_cap": 2000,
+        "daily_sms_sent": 0,
+        "last_reset_date": "2026-12-26",
         "verified_at": "2026-01-01T00:00:00Z",
         "capabilities": {"sms_mt": True},
         "status": "ACTIVE",
@@ -72,6 +74,7 @@ async def test_sticky_sender_reuses_only_eligible_verified_number():
         FakeResult(),  # shared tenant-pool lock
         FakeResult(),  # tenant-recipient lock
         FakeResult(rows=[row]),  # eligible sticky mapping
+        FakeResult(rows=[{"daily_sms_sent": 2, "last_reset_date": "2026-12-26"}]),  # segment quota reservation
         FakeResult(),  # activity timestamp update
     ])
 
@@ -83,9 +86,11 @@ async def test_sticky_sender_reuses_only_eligible_verified_number():
     )
 
     assert selected["id"] == row["id"]
+    assert selected["daily_sms_sent"] == 2
     assert "verified_at IS NOT NULL" in session.calls[2][0]
     assert "FOR UPDATE OF r, n" in session.calls[2][0]
     assert "capabilities @>" in session.calls[2][0]
+    assert "daily_sms_sent = CASE" in session.calls[3][0]
 
 
 @pytest.mark.asyncio
@@ -95,6 +100,7 @@ async def test_round_robin_fallback_locks_candidate_and_persists_sticky_route():
         FakeResult(),  # shared pool lock
         FakeResult(),  # recipient lock
         FakeResult(rows=[row]),  # selected candidate
+        FakeResult(rows=[{"daily_sms_sent": 3, "last_reset_date": "2026-12-26"}]),  # segment quota reservation
         FakeResult(),  # sticky route upsert
         FakeResult(),  # last_assigned_at update
     ])
@@ -109,9 +115,10 @@ async def test_round_robin_fallback_locks_candidate_and_persists_sticky_route():
     assert selected["id"] == row["id"]
     candidate_sql = session.calls[2][0]
     assert "daily_sms_cap" in candidate_sql
+    assert "daily_sms_sent" in candidate_sql
     assert "FOR UPDATE OF n SKIP LOCKED" in candidate_sql
-    assert "sms_messages" in candidate_sql
-    assert "ON CONFLICT (tenant_id, recipient_e164)" in session.calls[3][0]
+    assert session.calls[3][1]["parts_count"] == 1
+    assert "ON CONFLICT (tenant_id, recipient_e164)" in session.calls[4][0]
 
 
 @pytest.mark.asyncio
