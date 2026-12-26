@@ -56,7 +56,8 @@ Migracja odtwarza bieżące zużycie z `SUM(sms_messages.parts_count) dla direct
 
 - POST /v1/sms/send — wymaga Authorization: Bearer ... i Idempotency-Key.
 - GET /v1/sms/{message_id} — status oraz segmenty i raporty.
-- POST /internal/jasmin/dlr — callback DLR z X-Jasmin-Signature: sha256=<HMAC-SHA256>.
+- POST /internal/jasmin/dlr — wewnętrzny callback DLR JSON z X-Jasmin-Signature: sha256=<HMAC-SHA256>.
+- POST /internal/jasmin/native-dlr — natywny callback Jasmin form-urlencoded, uwierzytelniany osobnym JASMIN_DLR_TOKEN; zwraca ACK/Jasmin po zatwierdzeniu transakcji.
 - POST /internal/jasmin/mo — callback wiadomości przychodzącej.
 - POST /v1/numbers/{number_id}/rotate — rotacja Sticky Sender.
 - POST /v1/consents — zapis dowodu zgody.
@@ -125,5 +126,5 @@ Jasmin HTTP `/send` returns one internal message UUID for one logical SMS reques
 
 The HTTP client sends the calculated SMPP `coding` value (0 for GSM7, 8 for UCS2), requests DLR level 3, and attaches the gateway message UUID as a Jasmin `tags` value. Jasmin documents `tags` as routing/interceptor metadata, not as the callback's correlation ID.
 
-**Native Jasmin callback is not yet wired directly to the authenticated DLR endpoint.** Jasmin posts form fields such as `id`, `id_smsc`, `message_status`, `level` and `connector`; the current endpoint accepts signed JSON. A trusted callback adapter (or equivalent private-network authentication and payload translation) is still required. Do not expose the current endpoint without that adapter or remove its signature validation.
+**Native Jasmin DLR is handled by a separate form endpoint.** Jasmin posts `id`, optional `id_smsc`, `message_status`, `level`, `connector` and optional `err` as `application/x-www-form-urlencoded`. `/internal/jasmin/native-dlr` validates a dedicated high-entropy `JASMIN_DLR_TOKEN`, correlates by Jasmin `id`, stores the SMSC ID only when received, commits the update, then returns the exact body `ACK/Jasmin`. The existing `/internal/jasmin/dlr` JSON+HMAC endpoint remains separate. The callback URL contains a bearer token in its query string: restrict access to the private Docker network or an allowlisted reverse proxy, redact query strings in access logs, rotate the token after suspected exposure, and use HTTPS outside the private network. Run migration `0004_native_jasmin_dlr.sql` on existing databases before enabling HTTP mode.nature validation.
 
