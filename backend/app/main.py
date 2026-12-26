@@ -103,7 +103,7 @@ async def refresh_sms_aggregate(db: AsyncSession, message_id: str) -> dict:
             UPDATE sms_messages
             SET agg_status = :agg_status,
                 finalized_at = CASE
-                    WHEN :agg_status IN ('DELIVRD', 'PARTIAL', 'UNDELIV', 'EXPIRED', 'FAILED', 'UNKNOWN')
+                    WHEN :agg_status IN ('DELIVRD', 'PARTIAL', 'UNDELIV', 'EXPIRED', 'FAILED')
                     THEN COALESCE(finalized_at, now())
                     ELSE finalized_at
                 END
