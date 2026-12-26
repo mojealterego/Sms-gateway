@@ -166,6 +166,8 @@ class NumberPoolOut(APIModel):
     dlr_health_pct: float = Field(ge=0, le=100)
     daily_sms_cap: int = Field(ge=0)
     daily_sms_sent: int = Field(ge=0)
+    verified_at: datetime | None = None
+    verification_reference: str | None = None
 
 
 class ConsentCreate(APIModel):
