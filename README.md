@@ -66,7 +66,7 @@ Wymagane dane od licencjonowanego dostawcy:
 - SIP trunk, zakresy IP, dozwolone nagłówki identity, kodeki, kanały i zasady CLI;
 - dowody przydziału numerów oraz procedura weryfikacji KYC.
 
-infra/jasmin/bootstrap.sh sprawdza obecność parametrów i dostępność API Jasmin; nie tworzy automatycznie konektora SMPP. JASMIN_MODE=http wymaga sprawdzenia kontraktu konkretnej wersji Jasmin i dostawcy. Pełne testy DLR per segment muszą być wykonane na trasie operatorskiej.
+infra/jasmin/bootstrap.sh konfiguruje grupę i użytkownika HTTP API, konektor(y) SMPP, filtr routingu, trasę MT oraz — wyłącznie po podaniu JASMIN_MO_CALLBACK_URL — konektor i trasę MO. Uruchom go ręcznie po starcie usług: docker compose exec jasmin bash /usr/local/bin/bootstrap-jasmin.sh. Wymaga JASMIN_JCLI_PASS zgodnego z admin_password w /etc/jasmin/jasmin.cfg oraz danych operatora SMPP. Skrypt nie drukuje haseł, sprawdza konflikty tras i zapisuje konfigurację przez persist. Failover jest konfigurowany tylko po podaniu kompletu danych łącza zapasowego. Callback MO musi wskazywać adapter zgodny z formatem HTTP Jasmin; bez adaptera trasa MO pozostaje wyłączona. Obecny endpoint backendu przyjmuje JSON z HMAC, więc nie należy kierować do niego bezpośrednio standardowego callbacku Jasmin. Również DLR wymaga adaptera, który normalizuje payload i podpisuje go HMAC. Pełne testy DLR per segment muszą być wykonane na trasie operatorskiej.
 
 Konfiguracja FreeSWITCH ma wartości konfiguracyjne wymagające zastąpienia danymi operatora. Compose nie uruchamia jeszcze serwera FreeSWITCH ani RTPEngine, dlatego obecna konfiguracja SIP/WebRTC nie jest pełnym, działającym torem głosowym.
 
