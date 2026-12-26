@@ -567,7 +567,8 @@ export default function App() {
       setNotice("Najpierw wprowadź klucz API operatora.");
       return;
     }
-    if (!audioRef.current) {
+    const audioElement = audioRef.current;
+    if (!audioElement) {
       setNotice("Nie znaleziono elementu audio dla WebRTC.");
       return;
     }
@@ -577,6 +578,9 @@ export default function App() {
 
     try {
       const token = await api.getWebRtcToken("agent1001");
+      if (!mountedRef.current) {
+        return;
+      }
       setAllowedClips(token.allowed_clips);
       setSelectedClipId((current) =>
         token.allowed_clips.some((clip) => clip.id === current)
@@ -606,7 +610,7 @@ export default function App() {
       }
 
       const phone = new WebRtcPhone(
-        audioRef.current,
+        audioElement,
         {
           onStateChange: (state, info) => {
             if (!mountedRef.current) {
@@ -846,7 +850,7 @@ export default function App() {
             type="password"
             value={apiKey}
             onChange={(event) => handleStoreApiKey(event.target.value)}
-            disabled={phoneState !== "OFFLINE" || phoneActionState === "Loading"}
+            disabled={voiceMode !== null || phoneState !== "OFFLINE" || phoneActionState === "Loading"}
             autoComplete="off"
             spellCheck={false}
             placeholder="Wprowadź klucz API"
