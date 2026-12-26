@@ -128,6 +128,12 @@ BEFORE UPDATE OR DELETE ON consent_events
 FOR EACH ROW
 EXECUTE FUNCTION prevent_consent_event_mutation();
 
+DROP TRIGGER IF EXISTS trg_consent_events_no_truncate ON consent_events;
+CREATE TRIGGER trg_consent_events_no_truncate
+BEFORE TRUNCATE ON consent_events
+FOR EACH STATEMENT
+EXECUTE FUNCTION prevent_consent_event_mutation();
+
 CREATE TABLE IF NOT EXISTS opt_outs (
     tenant_id UUID NOT NULL REFERENCES tenants(id),
     recipient_e164 VARCHAR(16) NOT NULL
