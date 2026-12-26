@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+from fastapi.responses import PlainTextResponse
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime,timezone,timedelta
@@ -17,6 +18,7 @@ from .config import reveal_secret,settings
 from .db import SessionLocal,close_resources,get_db,get_redis,init_resources
 from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
+from .jasmin_dlr import JasminDlrError,parse_native_dlr
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .schemas import ConsentCreate,JasminDlr,JasminMo,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest
 from .security import SecurityError,check_geo_fencing,enforce_sms_rate_limits,validate_webhook_url,verify_api_key,verify_callback_signature
@@ -165,10 +167,10 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
               INSERT INTO sms_parts_dlr(
                 message_id,part_seq,carrier_id,jasmin_msg_id,smsc_msg_id,dlr_state
               )
-              VALUES(:message,1,:carrier,:jasmin_id,:smsc_id,'ENROUTE')
+              VALUES(:message,1,:carrier,:jasmin_id,NULL,'ENROUTE')
               ON CONFLICT(carrier_id,smsc_msg_id) DO NOTHING
             """),{"message":message_id,"carrier":sender["carrier_id"],
-                  "jasmin_id":provider_id,"smsc_id":provider_id})
+                  "jasmin_id":provider_id})
             await db.execute(text("""
               UPDATE sms_messages SET agg_status='ENROUTE',provider_message_id=:provider WHERE id=:id
             """),{"provider":provider_ids[0],"id":message_id})
@@ -289,6 +291,76 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
                                      {"id":row.message_id})).scalar_one()
     await ws_manager.publish(str(tenant),{"type":"sms.dlr","message_id":str(row.message_id),"status":status})
     return {"ack":"accepted"}
+
+
+@app.post("/internal/jasmin/native-dlr", response_class=PlainTextResponse)
+async def jasmin_native_dlr(request: Request, token: str | None = None):
+    """Accept Jasmin native form callbacks; ACK only after the DB transaction commits."""
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/x-www-form-urlencoded":
+        raise HTTPException(415, "Expected form-urlencoded Jasmin callback")
+    raw = await request.body()
+    try:
+        payload = parse_native_dlr(raw, token, reveal_secret(settings.jasmin_dlr_token))
+        jasmin_id = normalize_smsc_id(payload.jasmin_id)
+        smsc_id = normalize_smsc_id(payload.smsc_id) if payload.smsc_id else None
+    except JasminDlrError as exc:
+        status_code = 401 if "token" in str(exc).lower() else 422
+        raise HTTPException(status_code, "Invalid Jasmin DLR callback") from exc
+    except Exception as exc:
+        raise HTTPException(422, "Invalid Jasmin DLR callback") from exc
+
+    status = jasmin.canonical_status(payload.status)
+    tenant = None
+    message_id = None
+    async with SessionLocal() as db:
+        async with db.begin():
+            row = (await db.execute(text("""
+              UPDATE sms_parts_dlr
+              SET dlr_state=:status,
+                  smsc_msg_id=COALESCE(:smsc_id,smsc_msg_id),
+                  network_err=:error,
+                  raw_dlr_payload=:raw,
+                  done_at=CASE WHEN :status IN ('DELIVRD','EXPIRED','UNDELIV','UNKNOWN')
+                               THEN COALESCE(done_at,now()) ELSE done_at END
+              WHERE jasmin_msg_id=:jasmin_id
+              RETURNING message_id
+            """), {
+                "status": status,
+                "smsc_id": smsc_id,
+                "error": payload.error,
+                "raw": json.dumps({
+                    "id": payload.jasmin_id, "id_smsc": payload.smsc_id,
+                    "message_status": payload.status, "level": payload.level,
+                    "connector": payload.connector, "err": payload.error,
+                }, separators=(",", ":"), sort_keys=True),
+                "jasmin_id": jasmin_id,
+            })).first()
+            if row:
+                message_id = str(row.message_id)
+                tenant = (await db.execute(
+                    text("SELECT tenant_id FROM sms_messages WHERE id=:id"),
+                    {"id": row.message_id},
+                )).scalar_one()
+                await db.execute(text("""
+                  UPDATE sms_messages m SET agg_status=(
+                    SELECT CASE
+                      WHEN bool_and(d.dlr_state='DELIVRD') THEN 'DELIVRD'
+                      WHEN bool_or(d.dlr_state='UNDELIV') AND count(*)=1 THEN 'UNDELIV'
+                      WHEN bool_or(d.dlr_state='UNDELIV') THEN 'PARTIAL'
+                      WHEN bool_or(d.dlr_state='EXPIRED') THEN 'EXPIRED'
+                      WHEN bool_or(d.dlr_state='REJECTD') THEN 'FAILED'
+                      ELSE 'ENROUTE' END
+                    FROM sms_parts_dlr d WHERE d.message_id=m.id
+                  ) WHERE m.id=:message
+                """), {"message": row.message_id})
+    if tenant and message_id:
+        await ws_manager.publish(str(tenant), {
+            "type": "sms.dlr", "message_id": message_id, "status": status,
+        })
+    # ACK unknown/duplicate IDs too; retrying an uncorrelatable callback cannot
+    # make it recoverable and would otherwise create an endless retry loop.
+    return "ACK/Jasmin"
 
 @app.post("/internal/jasmin/mo")
 async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=None)):
