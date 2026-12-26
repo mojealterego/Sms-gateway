@@ -47,3 +47,14 @@ def test_reject_wrong_token_and_oversized_body():
         parse_native_mo(body, "wrong", TOKEN)
     with pytest.raises(JasminMoError):
         parse_native_mo(b"x" * 16385, TOKEN, TOKEN)
+
+
+def test_reject_token_embedded_in_form_body():
+    body = urlencode({
+        "from": "+48500100200",
+        "to": "+48500100201",
+        "content": "Hello",
+        "token": TOKEN,
+    }).encode()
+    with pytest.raises(JasminMoError, match="query string"):
+        parse_native_mo(body, TOKEN, TOKEN)
