@@ -45,6 +45,8 @@ def parse_native_mo(
         raise JasminMoError("Duplicate native Jasmin MO fields are not allowed")
 
     values = {key: items[0] for key, items in form.items()}
+    if "token" in values:
+        raise JasminMoError("Native Jasmin MO token must be supplied in the query string")
     sender = values.get("from", "").strip()
     destination = values.get("to", "").strip()
     content = values.get("content", "")
