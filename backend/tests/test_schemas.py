@@ -27,7 +27,7 @@ def test_normalizes_national_number_to_e164():
 
 @pytest.mark.parametrize("number", [
     "50010020", "5001002000", "+4850010020", "+485001002000",
-    "+48701234567", "+48801234567", "+49000100200", "+4850010020x",
+    "701234567", "801234567", "+48701234567", "+48801234567", "+49000100200", "+4850010020x",
 ])
 def test_rejects_invalid_or_restricted_destination(number):
     with pytest.raises(ValidationError):
