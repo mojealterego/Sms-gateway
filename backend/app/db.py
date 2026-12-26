@@ -53,15 +53,25 @@ async def init_resources() -> None:
         await engine.dispose()
         raise RuntimeError("PostgreSQL initialization failed") from exc
 
-    client: Redis | None = None
     try:
         client = Redis.from_url(settings.redis_url, decode_responses=True)
+    except Exception as exc:
+        await engine.dispose()
+        raise RuntimeError("Redis client configuration failed") from exc
+
+    try:
         await client.ping()
     except Exception as exc:
         if settings.app_env == "production":
-            if client is not None:
+            try:
                 await client.aclose()
-            await engine.dispose()
+            except Exception as close_exc:
+                logger.warning(
+                    "redis_close_after_startup_failure_failed error_type=%s",
+                    type(close_exc).__name__,
+                )
+            finally:
+                await engine.dispose()
             raise RuntimeError("Redis is mandatory in production") from exc
         logger.warning(
             "redis_unavailable_local_mode error_type=%s",
