@@ -270,6 +270,16 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
               UPDATE api_idempotency SET status='FAILED'
               WHERE tenant_id=:tenant AND idempotency_key=:key
             """),{"tenant":tenant,"key":idem})
+            await enqueue_sms_webhook(
+                db,
+                message_id,
+                "sms.failed",
+                {
+                    "message_id": message_id,
+                    "agg_status": "FAILED",
+                    "error_code": "RATE_LIMITED",
+                },
+            )
         raise HTTPException(429,str(exc)) from exc
 
     response={"message_id":message_id,"thread_id":thread_id,"from":sender["e164_number"],
