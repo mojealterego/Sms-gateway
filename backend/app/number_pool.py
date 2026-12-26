@@ -12,8 +12,10 @@ async def select_sender(session:AsyncSession,tenant:str,recipient:str,strategy:P
           JOIN number_pool n ON n.id=r.number_id
           WHERE r.tenant_id=:t AND r.recipient_e164=:r
             AND (r.expires_at IS NULL OR r.expires_at>now())
-            AND n.tenant_id=:t AND n.status='ACTIVE' AND n.dlr_health_pct>=80
+            AND n.tenant_id=:t AND n.status='ACTIVE' AND n.verified_at IS NOT NULL AND n.dlr_health_pct>=80
             AND n.capabilities->>'sms_mt'='true'
+            AND (SELECT count(*) FROM sms_messages s WHERE s.number_id=n.id
+                 AND s.created_at>=date_trunc('day',now()))<n.daily_sms_cap
           FOR UPDATE OF r
         """),{"t":tenant,"r":recipient})).mappings().first()
         if sticky:
@@ -27,12 +29,15 @@ async def select_sender(session:AsyncSession,tenant:str,recipient:str,strategy:P
             raise ValueError("pinned_number_id required")
         row=(await session.execute(text("""
           SELECT id,e164_number,carrier_id FROM number_pool WHERE id=:id AND tenant_id=:t
-            AND status='ACTIVE' AND dlr_health_pct>=80 AND capabilities->>'sms_mt'='true' FOR UPDATE
+            AND status='ACTIVE' AND verified_at IS NOT NULL AND dlr_health_pct>=80
+            AND capabilities->>'sms_mt'='true'
+            AND (SELECT count(*) FROM sms_messages s WHERE s.number_id=number_pool.id
+                 AND s.created_at>=date_trunc('day',now()))<daily_sms_cap FOR UPDATE
         """),{"id":pinned_id,"t":tenant})).mappings().first()
     else:
         row=(await session.execute(text("""
           SELECT n.id,n.e164_number,n.carrier_id FROM number_pool n
-          WHERE n.tenant_id=:t AND n.status='ACTIVE' AND n.dlr_health_pct>=80
+          WHERE n.tenant_id=:t AND n.status='ACTIVE' AND n.verified_at IS NOT NULL AND n.dlr_health_pct>=80
             AND n.capabilities->>'sms_mt'='true'
             AND (:ex IS NULL OR n.id<>CAST(:ex AS uuid))
             AND (SELECT count(*) FROM sms_messages s WHERE s.number_id=n.id
