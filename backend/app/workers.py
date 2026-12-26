@@ -235,8 +235,8 @@ async def _claim_webhook_event() -> dict[str, Any] | None:
                       AND attempts < :max_attempts
                       AND next_attempt_at <= now()
                     ORDER BY next_attempt_at, created_at
-                    FOR UPDATE SKIP LOCKED
                     LIMIT 1
+                    FOR UPDATE SKIP LOCKED
                 """),
                 {"max_attempts": WEBHOOK_MAX_ATTEMPTS},
             )
