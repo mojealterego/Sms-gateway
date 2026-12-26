@@ -21,6 +21,7 @@ from .dlr_state import aggregate_dlr_states, resolve_dlr_transition
 from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .jasmin_dlr import JasminDlrError,parse_native_dlr
+from .jasmin_mo import JasminMoError,parse_native_mo
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
 from .schemas import (ConsentCreate,ConsentWithdrawalRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
@@ -1046,6 +1047,39 @@ async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=N
     if result is None:
         return {"ack":"unknown_did"}
     return {"ack":"accepted","message_id":result["message_id"]}
+
+
+@app.post("/internal/jasmin/native-mo", response_class=PlainTextResponse)
+async def jasmin_native_mo(request:Request, token:str|None=None):
+    """Accept token-authenticated native Jasmin form callbacks."""
+    content_type=request.headers.get("content-type","").split(";",1)[0].strip().lower()
+    if content_type!="application/x-www-form-urlencoded":
+        raise HTTPException(415,"Expected form-urlencoded Jasmin MO callback")
+    raw=await request.body()
+    try:
+        payload=parse_native_mo(
+            raw,
+            token,
+            reveal_secret(settings.jasmin_mo_token),
+        )
+    except JasminMoError as exc:
+        status_code=401 if "token" in str(exc).lower() else 422
+        raise HTTPException(status_code,"Invalid native Jasmin MO callback") from exc
+
+    try:
+        result=await _ingest_mo_message(
+            payload.from_e164,
+            payload.to_e164,
+            payload.content,
+        )
+    except HTTPException as exc:
+        # Invalid numbers/content are permanent callback failures. The sender
+        # can inspect the response; valid DIDs still commit before ACK.
+        raise HTTPException(exc.status_code,"Invalid native Jasmin MO data") from exc
+
+    if result is None:
+        logger.warning("jasmin_native_mo_unknown_or_inactive_did")
+    return PlainTextResponse("ACK/Jasmin",status_code=200)
 
 
 @app.post("/v1/dev/simulate-mo")
