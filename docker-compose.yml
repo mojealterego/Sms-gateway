@@ -133,8 +133,8 @@ services:
       REDIS_URL: ${REDIS_URL:?Set authenticated REDIS_URL in .env}
       JASMIN_MODE: ${JASMIN_MODE:-simulator}
       JASMIN_HTTP_URL: ${JASMIN_HTTP_URL:-http://jasmin:1401}
-      JASMIN_USERNAME: ${JASMIN_USERNAME:-gateway}
-      JASMIN_PASSWORD: ${JASMIN_PASSWORD:-}
+      JASMIN_USERNAME: ${JASMIN_API_USER:-japi_user}
+      JASMIN_PASSWORD: ${JASMIN_API_PASS:?Set JASMIN_API_PASS in .env}
       JASMIN_SOURCE_ADDR: ${JASMIN_SOURCE_ADDR:-PL-GW}
       JASMIN_DLR_URL: ${JASMIN_DLR_URL:-http://backend:8000/internal/jasmin/dlr}
       FREESWITCH_MODE: ${FREESWITCH_MODE:-simulator}
