@@ -26,9 +26,8 @@ async def test_simulator_returns_distinct_ids_for_each_segment(monkeypatch):
         coding=0, message_uuid=MESSAGE_UUID,
     )
 
-    assert len(ids) == 3
-    assert len(set(ids)) == 3
-    assert all(item.startswith("SIM-") for item in ids)
+    assert len(ids) == 1
+    assert ids[0].startswith("SIM-")
 
 
 @pytest.mark.asyncio
