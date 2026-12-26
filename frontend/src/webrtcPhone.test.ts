@@ -93,6 +93,11 @@ interface FakeUserAgent {
     delegate?: {
       onInvite?: (invitation: Invitation) => void;
     };
+    sessionDescriptionHandlerFactoryOptions?: {
+      peerConnectionConfiguration?: {
+        iceServers?: RTCIceServer[];
+      };
+    };
   };
   start: ReturnType<typeof vi.fn>;
   stop: ReturnType<typeof vi.fn>;
@@ -298,6 +303,20 @@ describe("WebRtcPhone", () => {
     expect(callbacks.onStateChange).toHaveBeenCalledWith("REGISTERED");
     expect(userAgent.options.delegate?.onInvite).toBeTypeOf("function");
 
+    const iceServers = userAgent.options.sessionDescriptionHandlerFactoryOptions
+      ?.peerConnectionConfiguration?.iceServers;
+    expect(iceServers).toHaveLength(2);
+    expect(iceServers?.[0]).toMatchObject({
+      username: "agent1001",
+      credential: "turn-password",
+      credentialType: "password",
+    });
+    expect(iceServers?.[1]).toMatchObject({
+      username: "agent1001",
+      credential: "turn-password",
+      credentialType: "password",
+    });
+
     await phone.disconnect();
   });
 
@@ -352,6 +371,18 @@ describe("WebRtcPhone", () => {
 
     await phone.answer();
     expect(incoming.accept).toHaveBeenCalledOnce();
+    expect(incoming.accept).toHaveBeenCalledWith({
+      sessionDescriptionHandlerOptions: {
+        constraints: {
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        },
+      },
+    });
     expect(callbacks.onStateChange).toHaveBeenCalledWith("IN_CALL");
     expect(audio.srcObject).toBe(incoming.remoteStream);
     expect(audio.play).toHaveBeenCalledOnce();
