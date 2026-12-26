@@ -94,8 +94,8 @@ class Settings(BaseSettings):
     @classmethod
     def validate_database_url(cls, value: str) -> str:
         parsed = urlsplit(value)
-        if parsed.scheme not in {"postgresql+asyncpg", "postgresql"}:
-            raise ValueError("DATABASE_URL must use PostgreSQL")
+        if parsed.scheme != "postgresql+asyncpg":
+            raise ValueError("DATABASE_URL must use the postgresql+asyncpg dialect required by the async engine")
         if not parsed.hostname or not parsed.path.strip("/"):
             raise ValueError("DATABASE_URL must include a host and database name")
         return value
