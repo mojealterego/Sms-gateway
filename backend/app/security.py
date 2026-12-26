@@ -1,19 +1,20 @@
 import hashlib,hmac,ipaddress,secrets,socket,time
 from urllib.parse import urlparse
 from typing import Any
-from .config import settings
+from .config import reveal_secret,settings
 
 class SecurityError(ValueError):
     pass
 
 def verify_api_key(value:str|None)->bool:
-    return bool(value) and hmac.compare_digest(value,settings.api_key)
+    return bool(value) and hmac.compare_digest(value,reveal_secret(settings.api_key))
 
 def verify_callback_signature(body:bytes,signature:str|None)->bool:
     if not signature:
         return False
-    expected=hmac.new(settings.internal_callback_secret.encode(),body,hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected,signature.removeprefix("sha256="))
+    expected=hmac.new(reveal_secret(settings.internal_callback_secret).encode(),body,hashlib.sha256).hexdigest()
+    supplied=signature.removeprefix("sha256=")
+    return hmac.compare_digest(expected,supplied)
 
 def validate_webhook_url(url:str)->str:
     parsed=urlparse(url)
