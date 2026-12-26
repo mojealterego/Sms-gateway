@@ -244,7 +244,7 @@ async def rotate_number(number_id:str,payload:RotateNumberRequest,tenant:str=Dep
             )
     except LookupError as exc:
         message=str(exc)
-        code=404 if "route uses" in message or "route changed" in message else 409
+        code=404 if any(marker in message for marker in ("does not belong", "route uses", "route changed")) else 409
         raise HTTPException(code,message) from exc
     return {
         "recipient":rotation["recipient_e164"],
