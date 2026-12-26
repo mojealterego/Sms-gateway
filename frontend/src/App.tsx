@@ -17,26 +17,17 @@ import {
 } from "./api";
 import type { PhoneState } from "./webrtcPhone";
 import { WebRtcPhone } from "./webrtcPhone";
+import {
+  countSmsSegments,
+  normalizeRecipientForThread,
+  stripPolishDiacritics,
+} from "./appUtils";
 
 type Tab = "sms" | "pool" | "voice";
 type UiState = "Idle" | "Loading" | "Success" | "Empty" | "Error";
 type WebSocketState = "OFFLINE" | "CONNECTING" | "CONNECTED" | "RETRYING";
 
-const GSM7_BASIC = new Set(
-  Array.from(
-    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà",
-  ),
-);
-const GSM7_EXTENSION = new Set(["\f", "^", "{", "}", "\\", "[", "~", "]", "|", "€"]);
 const MAX_SMS_LENGTH = 1530;
-
-interface SmsSegmentEstimate {
-  encoding: "GSM7" | "UCS2";
-  chars: number;
-  units: number;
-  parts: number;
-  maxPerPart: number;
-}
 
 interface GatewaySocketEvent {
   type: string;
@@ -69,57 +60,6 @@ function getErrorMessage(error: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function normalizeRecipientForThread(value: string): string {
-  const cleaned = value.trim().replace(/[\s()-]/g, "");
-  if (/^[0-9]{9}$/.test(cleaned)) {
-    return "+48" + cleaned;
-  }
-  if (/^48[0-9]{9}$/.test(cleaned)) {
-    return "+" + cleaned;
-  }
-  if (/^0048[0-9]{9}$/.test(cleaned)) {
-    return "+" + cleaned.slice(2);
-  }
-  return cleaned;
-}
-
-function countSmsSegments(text: string): SmsSegmentEstimate {
-  let septets = 0;
-  let isGsm7 = true;
-
-  for (const character of text) {
-    if (GSM7_BASIC.has(character)) {
-      septets += 1;
-    } else if (GSM7_EXTENSION.has(character)) {
-      septets += 2;
-    } else {
-      isGsm7 = false;
-      break;
-    }
-  }
-
-  if (isGsm7) {
-    const parts = septets <= 160 ? 1 : Math.ceil(septets / 153);
-    return {
-      encoding: "GSM7",
-      chars: text.length,
-      units: septets,
-      parts,
-      maxPerPart: septets <= 160 ? 160 : 153,
-    };
-  }
-
-  const units = text.length;
-  const parts = units <= 70 ? 1 : Math.ceil(units / 67);
-  return {
-    encoding: "UCS2",
-    chars: text.length,
-    units,
-    parts,
-    maxPerPart: units <= 70 ? 70 : 67,
-  };
 }
 
 function formatDate(value: string | null | undefined): string {
@@ -187,7 +127,8 @@ export default function App() {
   const [isMuted, setIsMuted] = useState(false);
   const [phoneActionState, setPhoneActionState] = useState<UiState>("Idle");
 
-  const segmentEstimate = useMemo(() => countSmsSegments(smsBody), [smsBody]);
+  const segmentInput = stripPolish ? stripPolishDiacritics(smsBody) : smsBody;
+  const segmentEstimate = useMemo(() => countSmsSegments(segmentInput), [segmentInput]);
   const activeNumbers = useMemo(
     () => numbers.filter((number) => number.status === "ACTIVE"),
     [numbers],
@@ -425,7 +366,6 @@ export default function App() {
       if (currentSocket && currentSocket.readyState < WebSocket.CLOSING) {
         currentSocket.close(1000, "API key changed or component unmounted");
       }
-      setWebSocketState("OFFLINE");
     };
   }, [api, apiKey, loadThreadMessages, refreshCurrentData]);
 
@@ -636,6 +576,10 @@ export default function App() {
             setPhoneState(state);
             if (state === "OFFLINE" || state === "REGISTERED") {
               setIsMuted(false);
+              setIncomingCaller("");
+            }
+            if (state === "RINGING" && info) {
+              setIncomingCaller(info);
             }
             if (info) {
               setNotice(info);
@@ -1010,7 +954,7 @@ export default function App() {
                   Usuń polskie znaki
                 </label>
                 <span>
-                  Szacunek: {stripPolish ? "po transliteracji" : segmentEstimate.encoding} ·
+                  Szacunek: {segmentEstimate.encoding}{stripPolish ? " po transliteracji" : ""} ·
                   {segmentEstimate.units} jednostek · {segmentEstimate.parts} segment(y)
                 </span>
                 <button type="submit" className="primary" disabled={!canSendSms || !smsBody.trim()}>
