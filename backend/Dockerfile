@@ -11,7 +11,7 @@ WORKDIR /build
 RUN python -m venv "${VIRTUAL_ENV}"
 
 COPY requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
+RUN pip install --no-cache-dir --no-compile --disable-pip-version-check -r requirements.txt
 
 
 # Runtime image: minimal, non-root, and compatible with Compose read_only/tmpfs.
@@ -27,8 +27,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Stable numeric IDs make ownership predictable across hosts and orchestrators.
-RUN groupadd --system --gid 10001 app \
-    && useradd --system --uid 10001 --gid app \
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app \
         --home-dir /nonexistent --no-create-home \
         --shell /usr/sbin/nologin app \
     && install -d --owner=10001 --group=10001 /app
