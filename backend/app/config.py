@@ -1,52 +1,184 @@
+"""Konfiguracja PL Telco Gateway.
+
+Wartości domyślne są przeznaczone wyłącznie do lokalnego developmentu.
+Środowisko produkcyjne wymaga jawnego ustawienia sekretów i URL-i usług.
+"""
 from functools import lru_cache
 from typing import Literal
-from pydantic import Field,model_validator
-from pydantic_settings import BaseSettings,SettingsConfigDict
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
-    model_config=SettingsConfigDict(env_file=".env",env_file_encoding="utf-8",extra="ignore")
-    app_env:Literal["development","test","production"]="development"
-    api_key:str="local-dev-api-key-change-before-production"
-    internal_callback_secret:str="local-dev-callback-secret-change-before-production"
-    default_tenant_id:str="00000000-0000-4000-8000-000000000001"
-    database_url:str="postgresql+asyncpg://gateway:dev-gateway-password@localhost:5432/gateway"
-    redis_url:str="redis://localhost:6379/0"
-    jasmin_mode:Literal["simulator","http"]="simulator"
-    jasmin_http_url:str="http://localhost:1401"
-    jasmin_username:str="gateway"
-    jasmin_password:str=""
-    jasmin_source_addr:str="PL-GW"
-    jasmin_dlr_url:str="http://localhost:8000/internal/jasmin/dlr"
-    freeswitch_mode:Literal["simulator","esl"]="simulator"
-    freeswitch_host:str="localhost"
-    freeswitch_port:int=8021
-    freeswitch_password:str=""
-    sip_jwt_secret:str="local-dev-sip-secret-change-before-production"
-    sip_wss_url:str="wss://localhost:7443"
-    turn_host:str="localhost"
-    turn_port:int=3478
-    turn_shared_secret:str="local-dev-turn-secret-change-before-production"
-    turn_ttl_seconds:int=Field(default=3600,ge=300,le=86400)
-    sms_monthly_budget:int=Field(default=10000,ge=1)
-    sms_cost_micropln:int=Field(default=150000,ge=0)
-    sms_rate_limit:int=Field(default=30,ge=1)
-    sms_rate_window_seconds:int=Field(default=60,ge=1)
-    log_level:str="INFO"
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+        validate_default=True,
+    )
+
+    app_env: Literal["development", "test", "production"] = "development"
+
+    # Core services. SQLAlchemy async engine requires the asyncpg dialect.
+    database_url: str = "postgresql+asyncpg://gateway:dev-gateway-password@localhost:5432/gateway"
+    redis_url: str = "redis://localhost:6379/0"
+
+    # API and callback authentication.
+    api_key: SecretStr = SecretStr("local-dev-api-key-change-before-production")
+    internal_callback_secret: SecretStr = SecretStr("local-dev-callback-secret-change-before-production")
+    default_tenant_id: str = "00000000-0000-4000-8000-000000000001"
+
+    # Jasmin SMS gateway.
+    jasmin_mode: Literal["simulator", "http"] = "simulator"
+    jasmin_http_url: str = "http://localhost:1401"
+    jasmin_username: str = "gateway"
+    jasmin_password: SecretStr = SecretStr("")
+    jasmin_source_addr: str = "PL-GW"
+    jasmin_dlr_url: str = "http://localhost:8000/internal/jasmin/dlr"
+
+    # FreeSWITCH / SIP.
+    freeswitch_mode: Literal["simulator", "esl"] = "simulator"
+    freeswitch_host: str = "localhost"
+    freeswitch_port: int = Field(default=8021, ge=1, le=65535)
+    freeswitch_password: SecretStr = SecretStr("")
+    sip_jwt_secret: SecretStr = SecretStr("local-dev-sip-secret-change-before-production")
+    sip_wss_url: str = "wss://localhost:7443"
+
+    # Coturn REST credentials.
+    turn_host: str = "localhost"
+    turn_port: int = Field(default=3478, ge=1, le=65535)
+    turn_tls_port: int = Field(default=5349, ge=1, le=65535)
+    turn_shared_secret: SecretStr = SecretStr("local-dev-turn-secret-change-before-production")
+    turn_ttl_seconds: int = Field(default=3600, ge=300, le=86400)
+    turn_urls: str = ""
+
+    # SMS controls and DLR policy.
+    allowed_country_prefixes: str = "+48"
+    blocked_prefixes: str = "+4870,+4880"
+    max_sms_per_recipient_hour: int = Field(default=5, ge=1, le=10000)
+    max_sms_per_ip_minute: int = Field(default=60, ge=1, le=100000)
+    daily_spend_cap_pln: float = Field(default=500.0, gt=0, le=10000000)
+    estimated_sms_unit_cost_pln: float = Field(default=0.11, ge=0, le=10000)
+    dlr_quarantine_threshold_pct: float = Field(default=85.0, ge=0, le=100)
+    dlr_expiry_hours: int = Field(default=48, ge=1, le=720)
+
+    # Existing backend compatibility.
+    sms_monthly_budget: int = Field(default=10000, ge=1)
+    sms_cost_micropln: int = Field(default=150000, ge=0)
+    sms_rate_limit: int = Field(default=30, ge=1)
+    sms_rate_window_seconds: int = Field(default=60, ge=1)
+    log_level: str = "INFO"
+
+    @field_validator("default_tenant_id")
+    @classmethod
+    def validate_tenant_id(cls, value: str) -> str:
+        try:
+            return str(UUID(value))
+        except (ValueError, TypeError) as exc:
+            raise ValueError("DEFAULT_TENANT_ID must be a valid UUID") from exc
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"postgresql+asyncpg", "postgresql"}:
+            raise ValueError("DATABASE_URL must use PostgreSQL")
+        if not parsed.hostname or not parsed.path.strip("/"):
+            raise ValueError("DATABASE_URL must include a host and database name")
+        return value
+
+    @field_validator("redis_url")
+    @classmethod
+    def validate_redis_url(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"redis", "rediss"} or not parsed.hostname:
+            raise ValueError("REDIS_URL must be a valid redis:// or rediss:// URL")
+        return value
+
+    @field_validator("jasmin_http_url", "jasmin_dlr_url", "sip_wss_url")
+    @classmethod
+    def validate_service_urls(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if not parsed.scheme or not parsed.hostname:
+            raise ValueError("Service URL must be an absolute URL")
+        if parsed.username or parsed.password:
+            raise ValueError("Credentials must not be embedded in service URLs")
+        return value
+
+    @field_validator("turn_urls")
+    @classmethod
+    def validate_turn_urls(cls, value: str) -> str:
+        urls = [item.strip() for item in value.split(",") if item.strip()]
+        for item in urls:
+            parsed = urlsplit(item)
+            if parsed.scheme not in {"stun", "stuns", "turn", "turns"} or not parsed.hostname:
+                raise ValueError("TURN_URLS contains an invalid STUN/TURN URI")
+            if parsed.username or parsed.password:
+                raise ValueError("TURN credentials must be issued per session, not embedded in URLs")
+        return value
+
+    @property
+    def allowed_prefixes_list(self) -> list[str]:
+        return [item.strip() for item in self.allowed_country_prefixes.split(",") if item.strip()]
+
+    @property
+    def blocked_prefixes_list(self) -> list[str]:
+        return [item.strip() for item in self.blocked_prefixes.split(",") if item.strip()]
+
+    @property
+    def turn_urls_list(self) -> list[str]:
+        if self.turn_urls:
+            return [item.strip() for item in self.turn_urls.split(",") if item.strip()]
+        return [
+            f"turn:{self.turn_host}:{self.turn_port}?transport=udp",
+            f"turns:{self.turn_host}:{self.turn_tls_port}?transport=tcp",
+        ]
 
     @model_validator(mode="after")
-    def production_secrets(self):
-        if self.app_env=="production":
-            required=(self.api_key,self.internal_callback_secret,self.sip_jwt_secret,self.turn_shared_secret)
-            if any(not x or x.startswith("local-dev-") or "change-before-production" in x for x in required):
-                raise ValueError("Replace every local development secret before production")
-            if self.jasmin_mode=="http" and not self.jasmin_password:
-                raise ValueError("JASMIN_PASSWORD required in HTTP mode")
-            if self.freeswitch_mode=="esl" and not self.freeswitch_password:
-                raise ValueError("FREESWITCH_PASSWORD required in ESL mode")
+    def validate_production_configuration(self):
+        if self.app_env != "production":
+            return self
+
+        required_secrets = {
+            "API_KEY": self.api_key,
+            "INTERNAL_CALLBACK_SECRET": self.internal_callback_secret,
+            "SIP_JWT_SECRET": self.sip_jwt_secret,
+            "TURN_SHARED_SECRET": self.turn_shared_secret,
+        }
+        weak_markers = ("local-dev-", "change-before-production", "change-me", "changeme")
+        for name, secret in required_secrets.items():
+            value = secret.get_secret_value()
+            if len(value) < 32 or any(marker in value.lower() for marker in weak_markers):
+                raise ValueError(f"{name} must be a unique production secret of at least 32 characters")
+
+        if self.jasmin_mode == "http" and len(self.jasmin_password.get_secret_value()) < 16:
+            raise ValueError("JASMIN_PASSWORD must contain at least 16 characters in HTTP mode")
+        if self.freeswitch_mode == "esl" and len(self.freeswitch_password.get_secret_value()) < 16:
+            raise ValueError("FREESWITCH_PASSWORD must contain at least 16 characters in ESL mode")
+
+        for name, url in {
+            "JASMIN_HTTP_URL": self.jasmin_http_url,
+            "JASMIN_DLR_URL": self.jasmin_dlr_url,
+            "SIP_WSS_URL": self.sip_wss_url,
+        }.items():
+            parsed = urlsplit(url)
+            if parsed.scheme not in {"https", "wss"}:
+                raise ValueError(f"{name} must use TLS in production")
+
+        if self.freeswitch_mode == "esl" and self.freeswitch_host in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("FREESWITCH_HOST must point to the configured ESL service in production")
+        if self.turn_host in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("TURN_HOST must be a publicly reachable DNS name or IP in production")
         return self
 
-@lru_cache
-def get_settings()->Settings:
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
     return Settings()
 
-settings=get_settings()
+
+settings = get_settings()
