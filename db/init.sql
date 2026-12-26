@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS sms_parts_dlr (
     part_seq SMALLINT NOT NULL CHECK (part_seq BETWEEN 1 AND 10),
     carrier_id VARCHAR(32) NOT NULL,
     jasmin_msg_id VARCHAR(128),
-    smsc_msg_id VARCHAR(128) NOT NULL,
+    smsc_msg_id VARCHAR(128),
     dlr_state VARCHAR(20) NOT NULL DEFAULT 'ENROUTE'
         CHECK (dlr_state IN (
             'QUEUED', 'SENT', 'ENROUTE', 'DELIVRD',
