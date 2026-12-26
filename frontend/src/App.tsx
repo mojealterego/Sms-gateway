@@ -249,7 +249,23 @@ export default function App() {
   const [isMuted, setIsMuted] = useState(false);
   const [phoneActionState, setPhoneActionState] = useState<UiState>("Idle");
 
-  const segmentInput = stripPolish ? stripPolishDiacritics(smsBody) : smsBody;
+  const displayedSmsPurpose =
+    pendingSmsSubmission?.payload?.purpose ??
+    pendingSmsSubmission?.metadata.purpose ??
+    smsPurpose;
+  const displayedPoolStrategy =
+    pendingSmsSubmission?.payload?.poolStrategy ??
+    pendingSmsSubmission?.metadata.poolStrategy ??
+    strategy;
+  const displayedPinnedNumberId =
+    pendingSmsSubmission?.payload?.pinnedNumberId ??
+    pendingSmsSubmission?.metadata.pinnedNumberId ??
+    pinnedNumberId;
+  const displayedStripPolish =
+    pendingSmsSubmission?.payload?.stripDiacritics ??
+    pendingSmsSubmission?.metadata.stripDiacritics ??
+    stripPolish;
+  const segmentInput = displayedStripPolish ? stripPolishDiacritics(smsBody) : smsBody;
   const segmentEstimate = useMemo(() => countSmsSegments(segmentInput), [segmentInput]);
   const activeNumbers = useMemo(
     () => numbers.filter((number) => number.status === "ACTIVE"),
@@ -560,15 +576,21 @@ export default function App() {
       return;
     }
 
+    const metadata = pendingSmsSubmission?.metadata ?? {
+      to: toInput,
+      purpose: smsPurpose,
+      poolStrategy: strategy,
+      pinnedNumberId: strategy === "pinned_number_id" ? pinnedNumberId : null,
+      stripDiacritics: stripPolish,
+    };
+    // Property order is part of the canonical fingerprint serialization.
     const currentPayload: SmsSubmissionPayload = {
-      ...(pendingSmsSubmission?.metadata ?? {
-        to: toInput,
-        purpose: smsPurpose,
-        poolStrategy: strategy,
-        pinnedNumberId: strategy === "pinned_number_id" ? pinnedNumberId : null,
-        stripDiacritics: stripPolish,
-      }),
+      to: metadata.to,
       body: smsBody,
+      purpose: metadata.purpose,
+      poolStrategy: metadata.poolStrategy,
+      pinnedNumberId: metadata.pinnedNumberId,
+      stripDiacritics: metadata.stripDiacritics,
     };
     const payload = pendingSmsSubmission?.payload ?? currentPayload;
 
@@ -1223,7 +1245,7 @@ export default function App() {
                 />
                 <select
                   aria-label="Strategia wyboru numeru nadawczego"
-                  value={pendingSmsSubmission?.payload?.poolStrategy ?? pendingSmsSubmission?.metadata.poolStrategy ?? strategy}
+                  value={displayedPoolStrategy}
                   onChange={(event) => setStrategy(event.target.value as typeof strategy)}
                   disabled={smsControlsLocked}
                 >
@@ -1231,10 +1253,10 @@ export default function App() {
                   <option value="round_robin">Round-Robin</option>
                   <option value="pinned_number_id">Konkretny numer</option>
                 </select>
-                {strategy === "pinned_number_id" && (
+                {displayedPoolStrategy === "pinned_number_id" && (
                   <select
                     aria-label="Numer nadawczy"
-                    value={pendingSmsSubmission?.payload?.pinnedNumberId ?? pendingSmsSubmission?.metadata.pinnedNumberId ?? pinnedNumberId}
+                    value={displayedPinnedNumberId}
                     onChange={(event) => setPinnedNumberId(event.target.value)}
                     disabled={smsControlsLocked}
                     required
@@ -1256,7 +1278,7 @@ export default function App() {
               <label htmlFor="smsPurpose">Rodzaj wiadomości</label>
               <select
                 id="smsPurpose"
-                value={pendingSmsSubmission?.payload?.purpose ?? pendingSmsSubmission?.metadata.purpose ?? smsPurpose}
+                value={displayedSmsPurpose}
                 onChange={(event) => setSmsPurpose(event.target.value as SmsPurpose)}
                 disabled={smsControlsLocked}
               >
@@ -1281,14 +1303,14 @@ export default function App() {
                   <input
                     type="checkbox"
                     style={{ width: "auto" }}
-                    checked={pendingSmsSubmission?.payload?.stripDiacritics ?? pendingSmsSubmission?.metadata.stripDiacritics ?? stripPolish}
+                    checked={displayedStripPolish}
                     onChange={(event) => setStripPolish(event.target.checked)}
                     disabled={smsControlsLocked}
                   />
                   Usuń polskie znaki
                 </label>
                 <span>
-                  Szacunek: {segmentEstimate.encoding}{stripPolish ? " po transliteracji" : ""} ·
+                  Szacunek: {segmentEstimate.encoding}{displayedStripPolish ? " po transliteracji" : ""} ·
                   {segmentEstimate.units} jednostek · {segmentEstimate.parts} segment(y)
                 </span>
                 <button type="submit" className="primary" disabled={!canSendSms || !smsBody.trim()}>
