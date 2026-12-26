@@ -35,7 +35,7 @@ class FreeSwitchESL:
         password = settings.freeswitch_password
         if not password:
             raise FreeSwitchError("FreeSWITCH ESL password missing")
-        if "\\r" in password or "\\n" in password:
+        if "\r" in password or "\n" in password:
             raise FreeSwitchError("FreeSWITCH ESL password contains invalid control characters")
 
         writer = None
@@ -44,13 +44,13 @@ class FreeSwitchESL:
                 asyncio.open_connection(settings.freeswitch_host, settings.freeswitch_port),
                 timeout=3,
             )
-            greeting = await asyncio.wait_for(reader.readuntil(b"\\n\\n"), timeout=3)
+            greeting = await asyncio.wait_for(reader.readuntil(b"\n\n"), timeout=3)
             if b"auth/request" not in greeting:
                 raise FreeSwitchError("Unexpected ESL greeting")
 
-            writer.write(("auth " + password + "\\n\\n").encode())
+            writer.write(("auth " + password + "\n\n").encode())
             await writer.drain()
-            auth = await asyncio.wait_for(reader.readuntil(b"\\n\\n"), timeout=3)
+            auth = await asyncio.wait_for(reader.readuntil(b"\n\n"), timeout=3)
             if b"+OK" not in auth:
                 raise FreeSwitchError("ESL authentication failed")
 
@@ -62,11 +62,11 @@ class FreeSwitchESL:
                 + caller
                 + ",sip_cid_type=pid}sofia/gateway/pl_carrier/"
                 + callee
-                + " &park()\\n\\n"
+                + " &park()\n\n"
             )
             writer.write(command.encode())
             await writer.drain()
-            result = await asyncio.wait_for(reader.readuntil(b"\\n\\n"), timeout=8)
+            result = await asyncio.wait_for(reader.readuntil(b"\n\n"), timeout=8)
             if b"-ERR" in result:
                 raise FreeSwitchError("FreeSWITCH rejected call")
             return "FS-CALL-" + str(call_uuid)
