@@ -19,7 +19,7 @@ from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .number_pool import rotate_sender,select_sender
 from .schemas import ConsentCreate,JasminDlr,JasminMo,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest
-from .security import BudgetGuard,SecurityError,SlidingWindowLimiter,check_geo_fencing,enforce_sms_rate_limits,validate_webhook_url,verify_api_key,verify_callback_signature
+from .security import SecurityError,check_geo_fencing,enforce_sms_rate_limits,validate_webhook_url,verify_api_key,verify_callback_signature
 from .sms_utils import calculate_segments,normalize_smsc_id
 from .workers import expiry_loop
 from .ws_manager import ws_manager
@@ -29,8 +29,6 @@ logger=logging.getLogger("gateway")
 bearer=HTTPBearer(auto_error=False)
 jasmin=JasminClient()
 freeswitch=FreeSwitchESL()
-limiter=None
-budget=None
 worker_stop=asyncio.Event()
 worker_task=None
 
@@ -42,11 +40,8 @@ async def require_api_key(credentials:HTTPAuthorizationCredentials|None=Depends(
 
 @asynccontextmanager
 async def lifespan(_:FastAPI):
-    global limiter,budget,worker_task
+    global worker_task
     await init_resources()
-    redis_client=get_redis()
-    limiter=SlidingWindowLimiter(redis_client)
-    budget=BudgetGuard(redis_client)
     worker_stop.clear()
     worker_task=asyncio.create_task(expiry_loop(worker_stop))
     try:
