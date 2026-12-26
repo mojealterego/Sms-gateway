@@ -145,7 +145,6 @@ export class WebRtcPhone {
     this.gateway = gateway;
 
     this.remoteAudio.autoplay = true;
-    this.remoteAudio.playsInline = true;
   }
 
   async connect(token: WebRtcToken): Promise<void> {
@@ -261,19 +260,20 @@ export class WebRtcPhone {
     if (this.session || this.pendingOutboundTarget) {
       throw new Error("Softphone prowadzi już rozmowę lub zestawia połączenie.");
     }
-    if (!this.token) {
+    const token = this.token;
+    if (!token) {
       throw new Error("Brak aktywnego tokenu WebRTC. Zarejestruj softphone ponownie.");
     }
 
     const destination = validatePolishNumber(destinationE164, "Numer docelowy");
     const clip = validatePolishNumber(verifiedClipE164, "Numer prezentowany");
-    const allowedClip = this.token.allowed_clips.find((candidate) => candidate.e164_number === clip);
+    const allowedClip = token.allowed_clips.find((candidate) => candidate.e164_number === clip);
 
     if (!allowedClip) {
       throw new Error("Wybrany numer CLI nie znajduje się na liście zweryfikowanych numerów Voice.");
     }
 
-    const tokenExpiry = Date.parse(this.token.expires_at);
+    const tokenExpiry = Date.parse(token.expires_at);
     if (!Number.isFinite(tokenExpiry) || tokenExpiry <= Date.now() + MIN_TOKEN_VALIDITY_MS) {
       throw new Error("Token SIP/TURN wygasł. Pobierz nowy token przed wykonaniem połączenia.");
     }
@@ -287,7 +287,7 @@ export class WebRtcPhone {
         allowedClip.id,
         destination,
         false,
-        { agentExt: this.token.authorization_username },
+        { agentExt: token.authorization_username },
       );
 
       if (
