@@ -463,17 +463,22 @@ describe("WebRtcPhone", () => {
     await phone.disconnect();
   });
 
-  it("returns to REGISTERED when FreeSWITCH does not create an agent INVITE before timeout", async () => {
+  it("keeps an ambiguous originate locked when FreeSWITCH does not create an agent INVITE before timeout", async () => {
     vi.useFakeTimers();
-    const { phone, callbacks } = await registerPhone();
+    const { phone, callbacks, gateway } = await registerPhone();
 
     await phone.call("+48600100200", "+48500100200");
     await vi.advanceTimersByTimeAsync(45_000);
 
     expect(callbacks.onStateChange).toHaveBeenCalledWith(
-      "REGISTERED",
-      expect.stringContaining("Nie otrzymano INVITE"),
+      "CALLING",
+      expect.stringContaining("Wynik pozostaje niejednoznaczny"),
     );
+    await expect(
+      phone.call("+48600100300", "+48500100200"),
+    ).rejects.toThrow("Softphone prowadzi już rozmowę");
+    expect(gateway.originateCall).toHaveBeenCalledOnce();
+    await expect(phone.hangup()).rejects.toThrow("nie utworzył jeszcze sesji SIP");
 
     await phone.disconnect();
   });
