@@ -167,14 +167,14 @@ async def enforce_sms_rate_limits(
             _RATE_LIMIT_LUA, 1, ip_key, now, 60,
             settings.max_sms_per_ip_minute, 1,
         )
-        if int(ip_result) > settings.max_sms_per_ip_minute:
+        if int(ip_result) == 0:
             raise SecurityError("Per-IP SMS rate limit exceeded")
 
         recipient_result = await redis_client.eval(
             _RATE_LIMIT_LUA, 1, recipient_key, now, 3600,
             settings.max_sms_per_recipient_hour, 1,
         )
-        if int(recipient_result) > settings.max_sms_per_recipient_hour:
+        if int(recipient_result) == 0:
             raise SecurityError("Per-recipient hourly SMS limit exceeded")
 
         # Integer micro-PLN: 1 PLN = 1,000,000 micro-PLN.
