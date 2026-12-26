@@ -48,7 +48,10 @@ async def lifespan(_:FastAPI):
     try:
         await queue_broker.connect()
     except Exception:
-        await close_resources()
+        try:
+            await queue_broker.close()
+        finally:
+            await close_resources()
         raise
 
     worker_stop.clear()
