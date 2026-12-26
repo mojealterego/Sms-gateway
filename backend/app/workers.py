@@ -269,18 +269,48 @@ async def dlr_health_sweeper_once() -> dict[str, int]:
     }
 
 
+async def reconcile_stale_voice_originations() -> int:
+    """Mark old unconfirmed originate requests UNKNOWN without claiming a SIP failure."""
+    async with SessionLocal() as session:
+        async with session.begin():
+            result = await session.execute(
+                text("""
+                    UPDATE voice_cdrs
+                    SET origination_status = 'UNKNOWN'
+                    WHERE origination_status = 'ORIGINATING'
+                      AND started_at < now() - INTERVAL '5 minutes'
+                    RETURNING call_uuid, tenant_id
+                """)
+            )
+            rows = result.mappings().all()
+
+    for row in rows:
+        await ws_manager.publish(
+            str(row["tenant_id"]),
+            {
+                "type": "call.status",
+                "call_uuid": str(row["call_uuid"]),
+                "origination_status": "UNKNOWN",
+                "error_code": "ORIGINATION_CONFIRMATION_TIMEOUT",
+            },
+        )
+    return len(rows)
+
+
 async def run_dlr_health_and_expiry_sweeper(stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
             result = await dlr_health_sweeper_once()
             stale_count = await reconcile_stale_sms_jobs()
-            if any(result.values()) or stale_count:
+            stale_voice_count = await reconcile_stale_voice_originations()
+            if any(result.values()) or stale_count or stale_voice_count:
                 logger.info(
-                    "dlr_sweeper_completed expired_segments=%s updated_messages=%s quarantined=%s stale_jobs=%s",
+                    "maintenance_sweeper_completed expired_segments=%s updated_messages=%s quarantined=%s stale_sms_jobs=%s stale_voice_calls=%s",
                     result["expired_segments"],
                     result["updated_messages"],
                     result["quarantined_numbers"],
                     stale_count,
+                    stale_voice_count,
                 )
         except asyncio.CancelledError:
             raise
