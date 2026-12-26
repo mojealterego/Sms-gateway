@@ -61,9 +61,11 @@ API zwraca \`status=QUEUED\`. Aktualny stan należy odczytywać przez \`GET /v1/
 
 Worker zapisuje stan \`PROCESSING\` przed wywołaniem Jasmin. To świadomy wybór bezpieczeństwa: po niejednoznacznym timeout/awarii nie ponawia automatycznie wysyłki, bo API Jasmin nie zapewnia tu potwierdzonej idempotencji dostawcy. Wynik może zostać oznaczony jako \`UNKNOWN\` i wymagać sprawdzenia po stronie operatora. Awaria po przyjęciu SMS przez Jasmin, ale przed zatwierdzeniem identyfikatora DLR w PostgreSQL, również jest traktowana jako niejednoznaczna — bez automatycznego duplikowania SMS.
 
-Dla istniejącej bazy wykonaj backup i sprawdź, czy migracje 0002, 0003 i 0004 zostały już zastosowane. Brakujące migracje uruchom w kolejności numerów; następnie zastosuj 0005, która tworzy outbox asynchronicznej wysyłki:
+Dla istniejącej bazy wykonaj backup i sprawdź, czy migracje 0002, 0003 i 0004 zostały już zastosowane. Brakujące migracje uruchom w kolejności numerów; następnie zastosuj 0005 (outbox asynchronicznej wysyłki) i 0006 (dowody wycofania zgód):
 
     docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0005_sms_outbound_outbox.sql
+
+    docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0006_consent_withdrawal_evidence.sql
 
 Nowa instalacja otrzymuje tabelę z \`db/init.sql\`. Backend wymaga \`RABBITMQ_URL\` i oczekuje na healthcheck RabbitMQ przed startem.
 
@@ -88,6 +90,9 @@ Nowe numery dodaje \`POST /v1/numbers\`; lista jest dostępna przez \`GET /v1/nu
 
 Wewnętrzne \`POST /internal/voice/inbound-route\` wymaga HMAC-SHA256 z \`INTERNAL_CALLBACK_SECRET\` w nagłówku \`X-Internal-Signature\`, liczonego nad dokładnymi bajtami JSON. Callback wymaga aktywnego, zweryfikowanego DID z capability \`voice_in\` i jawnego \`assigned_agent\` w sticky route. Identyfikator agenta w bazie jest UUID; nie ma fikcyjnego fallbacku \`agent1001\`. Zewnętrzny PBX musi mapować ten identyfikator na własną konfigurację SIP.
 
+
+Zgoda jest zapisywana per cel (\`MARKETING\`, \`SERVICE\`, \`VOICE_RECORDING\`). \`POST /v1/consents\` zapisuje lub odnawia zgodę wraz ze źródłem i dowodem. \`POST /v1/consents/withdraw\` wycofuje konkretny cel, zachowując osobno źródło i dowód wycofania. Wycofanie marketingu nie jest utożsamiane z globalnym SMS STOP; wiadomość STOP tworzy dodatkowo rekord \`opt_outs\` i blokuje dalszą wysyłkę SMS. Nowa, udokumentowana zgoda marketingowa usuwa wcześniejszy rekord \`opt_outs\`, jeśli klient ponownie wyraził zgodę.
+
 ## Kontrakty
 
 - POST /v1/sms/send — wymaga Authorization: Bearer ... i Idempotency-Key.
@@ -101,7 +106,8 @@ Wewnętrzne \`POST /internal/voice/inbound-route\` wymaga HMAC-SHA256 z \`INTERN
 - POST /internal/jasmin/native-dlr — natywny callback Jasmin form-urlencoded, uwierzytelniany osobnym JASMIN_DLR_TOKEN; zwraca ACK/Jasmin po zatwierdzeniu transakcji.
 - POST /internal/jasmin/mo — callback MO JSON z podpisem HMAC-SHA256; natywne form-urlencoded wymaga osobnego adaptera.
 - POST /v1/numbers/{number_id}/rotate — rotacja Sticky Sender.
-- POST /v1/consents — zapis dowodu zgody.
+- POST /v1/consents — zapis lub odnowienie dowodu zgody.
+- POST /v1/consents/withdraw — wycofanie zgody dla konkretnego celu z zachowaniem dowodu.
 - POST /v1/voice/webrtc-token — krótkotrwałe tokeny SIP/TURN.
 - POST /v1/voice/calls — inicjacja połączenia przez adapter FreeSWITCH.
 
