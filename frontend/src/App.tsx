@@ -1436,13 +1436,25 @@ export default function App() {
                 <button type="button" className="danger" onClick={() => void handleUnregister()}>
                   Wyłącz symulator
                 </button>
-              ) : phoneState === "OFFLINE" ? (
+              ) : voiceMode === "ESL" ? (
+                <>
+                  {phoneState === "OFFLINE" && (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void handleRegisterSoftphone()}
+                      disabled={!apiKey || phoneActionState === "Loading"}
+                    >
+                      {phoneActionState === "Loading" ? "Łączenie…" : "Ponów rejestrację SIP"}
+                    </button>
+                  )}
+                  <button type="button" className="danger" onClick={() => void handleUnregister()}>
+                    Zamknij tryb ESL
+                  </button>
+                </>
+              ) : (
                 <button type="button" className="primary" onClick={() => void handleRegisterSoftphone()} disabled={!apiKey || phoneActionState === "Loading"}>
                   {phoneActionState === "Loading" ? "Łączenie…" : "Pobierz token / zarejestruj Voice"}
-                </button>
-              ) : (
-                <button type="button" className="danger" onClick={() => void handleUnregister()}>
-                  Wyrejestruj
                 </button>
               )}
               <small>{phoneState === "CALLING" ? "Oczekiwanie na INVITE agenta z FreeSWITCH." : describeWebSocketState(webSocketState)}</small>
