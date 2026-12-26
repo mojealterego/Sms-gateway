@@ -537,6 +537,28 @@ describe("WebRtcPhone", () => {
     expect(sipState.userAgent).toBeUndefined();
   });
 
+  it("recognizes a late FreeSWITCH agent INVITE as the pending outbound call", async () => {
+    vi.useFakeTimers();
+    const { phone, userAgent, callbacks } = await registerPhone();
+
+    await phone.call("+48600100200", "+48500100200");
+    await vi.advanceTimersByTimeAsync(45_000);
+
+    const lateAgentLeg = createInvitation();
+    await deliverInvite(userAgent, lateAgentLeg.invitation);
+
+    expect(callbacks.onStateChange).toHaveBeenLastCalledWith("RINGING", "+48600100200");
+    expect(callbacks.onIncomingCall).not.toHaveBeenCalled();
+
+    await phone.answer();
+    expect(callbacks.onStateChange).toHaveBeenLastCalledWith("IN_CALL");
+
+    await phone.hangup();
+    expect(callbacks.onStateChange).toHaveBeenLastCalledWith("REGISTERED");
+
+    await phone.disconnect();
+  });
+
   it("does not reconnect and silently clear an unresolved outbound originate", async () => {
     vi.useFakeTimers();
     const { phone } = await registerPhone();
