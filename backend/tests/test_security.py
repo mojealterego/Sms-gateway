@@ -2,12 +2,21 @@ import hashlib
 import hmac
 import socket
 import pytest
-from app.security import SecurityError,SlidingWindowLimiter,validate_webhook_url,verify_callback_signature
-from app.config import settings
+from app.security import SecurityError,SlidingWindowLimiter,validate_webhook_url,verify_api_key,verify_callback_signature
+from app.config import reveal_secret,settings
+
+def test_secret_reveal_supports_secretstr_and_test_override():
+    assert reveal_secret(settings.api_key) == settings.api_key.get_secret_value()
+    assert reveal_secret("test-override") == "test-override"
+
+def test_api_key_verification_uses_secret_value():
+    assert verify_api_key(reveal_secret(settings.api_key))
+    assert not verify_api_key("wrong-key")
+    assert not verify_api_key(None)
 
 def test_callback_hmac_accepts_exact_body():
     body=b'{"message_id":"sms-1"}'
-    signature=hmac.new(settings.internal_callback_secret.encode(),body,hashlib.sha256).hexdigest()
+    signature=hmac.new(reveal_secret(settings.internal_callback_secret).encode(),body,hashlib.sha256).hexdigest()
     assert verify_callback_signature(body,"sha256="+signature)
 
 def test_callback_hmac_rejects_wrong_body_and_missing_signature():
