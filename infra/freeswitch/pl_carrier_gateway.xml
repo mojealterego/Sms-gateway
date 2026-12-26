@@ -1,12 +1,35 @@
-<include><gateway name="pl-mobile-primary">
-  <!-- Configure only with SIP credentials issued for a licensed carrier trunk. -->
-  <param name="realm" value="@@CARRIER_SIP_HOST@@"/>
-  <param name="username" value="@@CARRIER_SIP_USERNAME@@"/>
-  <param name="password" value="@@CARRIER_SIP_PASSWORD@@"/>
-  <param name="register" value="false"/>
-  <param name="caller-id-in-from" value="true"/>
-  <param name="retry-seconds" value="30"/>
-  <param name="ping" value="25"/>
-  <param name="codec-prefs" value="PCMA,PCMU"/>
-  <param name="rtp-timeout-sec" value="60"/>
-</gateway></include>
+<include>
+  <!--
+    Krajowy SIP trunk +48.
+    Wartości ${PL_SIP_*} muszą być zdefiniowane jako globalne zmienne
+    FreeSWITCH (vars.xml / mechanizm renderowania konfiguracji).
+    Samo przekazanie PL_SIP_* jako environment do kontenera NIE definiuje
+    automatycznie zmiennych ${...} FreeSWITCH.
+    Nie uruchamiać rejestracji, dopóki operator nie potwierdzi parametrów
+    REGISTER, transportu, CLI oraz obsługi P-Asserted-Identity.
+  -->
+  <gateway name="pl_carrier">
+    <param name="realm" value="$${PL_SIP_REALM}"/>
+    <param name="proxy" value="$${PL_SIP_REALM}"/>
+    <param name="username" value="$${PL_SIP_USERNAME}"/>
+    <param name="password" value="$${PL_SIP_PASSWORD}"/>
+
+    <!-- Rejestracja wymagana tylko dla trunku z autoryzacją REGISTER. -->
+    <param name="register" value="true"/>
+    <param name="register-transport" value="udp"/>
+    <param name="expire-seconds" value="300"/>
+    <param name="retry-seconds" value="30"/>
+    <param name="ping" value="30"/>
+
+    <!--
+      caller-id-in-from używa Caller-ID sesji wychodzącej w nagłówku From.
+      cid-type=pid wybiera mechanizm PID/PAI w mod_sofia; operator musi go
+      akceptować. Żaden z tych parametrów nie autoryzuje numeru CLI.
+      Backend musi sprawdzić numer +48 względem zweryfikowanej puli numerów
+      i ustawić Caller-ID dopiero po pozytywnej walidacji.
+    -->
+    <param name="caller-id-in-from" value="true"/>
+    <param name="cid-type" value="pid"/>
+    <param name="dtmf-type" value="rfc2833"/>
+  </gateway>
+</include>
