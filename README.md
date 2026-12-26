@@ -92,9 +92,13 @@ Routing przychodzących DID do użytkowników nie jest jeszcze aktywny: nie ma t
 
 ## Testy
 
+Zależności runtime kontenera są w `backend/requirements.txt`. Narzędzia testowe są oddzielone w `backend/requirements-dev.txt`.
+
     cd backend
-    python -m pip install -r requirements.txt
+    python -m pip install -r requirements-dev.txt
     PYTHONPATH=. pytest -q
+
+Obraz produkcyjny instaluje wyłącznie `requirements.txt`; pytest i pytest-asyncio nie trafiają do obrazu runtime.
 
 Testy jednostkowe nie zastępują testów integracyjnych z czterema sieciami MNO. Kryterium produkcyjnego odbioru to: wysłanie i odpowiedź MO na rzeczywistych numerach Orange, Play, Plus, T-Mobile; DLR końcowe dla każdego segmentu; oraz rzeczywiste połączenia SIP z audytem nagłówków i audio RTP/WebRTC.
 
