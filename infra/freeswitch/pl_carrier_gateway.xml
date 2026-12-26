@@ -1,10 +1,10 @@
 <include>
   <!--
     Krajowy SIP trunk +48.
-    Wartości ${PL_SIP_*} muszą być zdefiniowane jako globalne zmienne
+    Wartości $${PL_SIP_*} muszą być zdefiniowane jako globalne zmienne
     FreeSWITCH (vars.xml / mechanizm renderowania konfiguracji).
     Samo przekazanie PL_SIP_* jako environment do kontenera NIE definiuje
-    automatycznie zmiennych ${...} FreeSWITCH.
+    automatycznie zmiennych $${...} FreeSWITCH.
     Nie uruchamiać rejestracji, dopóki operator nie potwierdzi parametrów
     REGISTER, transportu, CLI oraz obsługi P-Asserted-Identity.
   -->
