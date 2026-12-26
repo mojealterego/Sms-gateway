@@ -875,17 +875,74 @@ async def simulate_mo(
 
 
 
-@app.post("/v1/voice/webrtc-token")
-async def webrtc_token(tenant:str=Depends(require_api_key)):
-    expires=datetime.now(timezone.utc)+timedelta(seconds=settings.turn_ttl_seconds)
-    username=str(int(expires.timestamp()))+":"+tenant
-    credential=base64.b64encode(hmac.new(reveal_secret(settings.turn_shared_secret).encode(),username.encode(),hashlib.sha1).digest()).decode()
+@app.post("/v1/voice/webrtc-token",response_model=WebRtcTokenResponse)
+async def webrtc_token(
+    payload:WebRtcTokenRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    if payload.agent_id not in settings.sip_allowed_agent_extensions_list:
+        raise HTTPException(403,"SIP agent is not authorized for this gateway")
+    try:
+        turn_username,turn_credential=generate_turn_credentials(
+            payload.agent_id,
+            ttl_seconds=settings.turn_ttl_seconds,
+        )
+        sip_password=generate_ephemeral_sip_password(
+            payload.agent_id,
+            ttl_seconds=3600,
+        )
+    except SecurityError as exc:
+        raise HTTPException(422,str(exc)) from exc
+
+    clips=(await db.execute(text("""
+      SELECT id,e164_number
+      FROM number_pool
+      WHERE tenant_id=CAST(:tenant AS uuid)
+        AND status='ACTIVE'
+        AND verified_at IS NOT NULL
+        AND capabilities @> CAST('{"voice_out":true}' AS jsonb)
+      ORDER BY created_at ASC,id ASC
+    """),{"tenant":tenant})).mappings().all()
+
     import jwt
-    token=jwt.encode({"tenant":tenant,"sub":"operator","exp":int(expires.timestamp())},
-                     reveal_secret(settings.sip_jwt_secret),algorithm="HS256")
-    return {"token":token,"expires_at":expires.isoformat(),"sip_wss_url":settings.sip_wss_url,
-      "turn":{"urls":["turn:"+settings.turn_host+":"+str(settings.turn_port)+"?transport=udp"],
-              "username":username,"credential":credential},"mode":settings.freeswitch_mode}
+    now=datetime.now(timezone.utc)
+    expires_at=datetime.fromtimestamp(int(turn_username.split(":",1)[0]),tz=timezone.utc)
+    sip_expires=int((now+timedelta(seconds=3600)).timestamp())
+    session_token=jwt.encode(
+        {
+            "tenant":tenant,
+            "sub":payload.agent_id,
+            "exp":sip_expires,
+        },
+        reveal_secret(settings.sip_jwt_secret),
+        algorithm="HS256",
+    )
+    turn_urls=settings.turn_urls_list
+    turn_payload={
+        "urls":turn_urls,
+        "username":turn_username,
+        "credential":turn_credential,
+    }
+    return WebRtcTokenResponse(
+        wss_url=settings.sip_wss_url,
+        sip_uri=f"sip:{payload.agent_id}@{settings.sip_domain}",
+        authorization_username=payload.agent_id,
+        ephemeral_password=sip_password,
+        turn_urls=turn_urls,
+        turn_username=turn_username,
+        turn_credential=turn_credential,
+        ttl_seconds=settings.turn_ttl_seconds,
+        allowed_clips=[
+            {"id":str(row["id"]),"e164_number":row["e164_number"]}
+            for row in clips
+        ],
+        token=session_token,
+        expires_at=expires_at,
+        sip_wss_url=settings.sip_wss_url,
+        mode=settings.freeswitch_mode,
+        turn=turn_payload,
+    )
 
 @app.get("/v1/voice/cdrs")
 async def list_voice_cdrs(tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
