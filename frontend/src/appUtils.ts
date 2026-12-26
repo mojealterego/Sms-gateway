@@ -16,8 +16,15 @@ const GSM7_EXTENSION = new Set(["\f", "^", "{", "}", "\\", "[", "~", "]", "|", "
 
 export function stripPolishDiacritics(value: string): string {
   return value
-    .replace(/[łŁ]/g, (character) => character === "ł" ? "l" : "L")
-    .normalize("NFD")
+    .replace(/[łŁđĐ]/g, (character) => {
+      switch (character) {
+        case "ł": return "l";
+        case "Ł": return "L";
+        case "đ": return "d";
+        default: return "D";
+      }
+    })
+    .normalize("NFKD")
     .replace(/\p{M}/gu, "");
 }
 
