@@ -61,7 +61,7 @@ API zwraca \`status=QUEUED\`. Aktualny stan należy odczytywać przez \`GET /v1/
 
 Worker zapisuje stan \`PROCESSING\` przed wywołaniem Jasmin. To świadomy wybór bezpieczeństwa: po niejednoznacznym timeout/awarii nie ponawia automatycznie wysyłki, bo API Jasmin nie zapewnia tu potwierdzonej idempotencji dostawcy. Wynik może zostać oznaczony jako \`UNKNOWN\` i wymagać sprawdzenia po stronie operatora. Awaria po przyjęciu SMS przez Jasmin, ale przed zatwierdzeniem identyfikatora DLR w PostgreSQL, również jest traktowana jako niejednoznaczna — bez automatycznego duplikowania SMS.
 
-Dla istniejącej bazy wykonaj backup, a następnie migracje w kolejności; migracja 0005 tworzy outbox asynchronicznej wysyłki:
+Dla istniejącej bazy wykonaj backup i sprawdź, czy migracje 0002, 0003 i 0004 zostały już zastosowane. Brakujące migracje uruchom w kolejności numerów; następnie zastosuj 0005, która tworzy outbox asynchronicznej wysyłki:
 
     docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0005_sms_outbound_outbox.sql
 
@@ -71,7 +71,7 @@ Nowa instalacja otrzymuje tabelę z \`db/init.sql\`. Backend wymaga \`RABBITMQ_U
 
 Worker DLR oznacza nieotrzymane raporty po \`DLR_EXPIRY_HOURS\` (domyślnie 48 h), aktualizuje agregat wiadomości i liczy kondycję numerów w ruchu MT z ostatnich 24 godzin. Do oceny potrzeba minimum 20 zakończonych wiadomości. Numer aktywny poniżej \`DLR_QUARANTINE_THRESHOLD_PCT\` jest przenoszony do \`QUARANTINE\`; statusu \`DISABLED\` ani już zdegradowanych numerów worker nie reaktywuje.
 
-Webhooki nie są wysyłane bezpośrednio w ścieżce SMS. Zdarzenia są zapisywane w \`webhook_outbox\`, podpisywane HMAC-SHA256 i wysyłane przez osobnego workera z timeoutem, bez przekierowań i maksymalnie 10 prób z ograniczonym backoffem. Adres HTTPS jest ponownie sprawdzany pod kątem DNS/public IP przed dostarczeniem. Walidacja DNS i późniejsze połączenie HTTP nadal nie są przypięte do tego samego adresu IP; dla środowiska produkcyjnego wymagane jest dodatkowe ograniczenie egressu sieciowego do publicznych adresów i blokada dostępu do sieci prywatnych.
+Webhooki nie są wysyłane bezpośrednio w ścieżce SMS. Zdarzenia \`sms.accepted\`, \`sms.failed\`, \`sms.unknown\` i \`sms.dlr\` są zapisywane w \`webhook_outbox\`, podpisywane HMAC-SHA256 i wysyłane przez osobnego workera z timeoutem, bez przekierowań i maksymalnie 10 prób z ograniczonym backoffem. Każda próba dla tego samego rekordu używa stabilnego nagłówka \`X-Telco-Webhook-ID\`; odbiorca powinien deduplikować zdarzenia po tej wartości, ponieważ po awarii po stronie dostawcy webhook może zostać dostarczony ponownie. Adres HTTPS jest ponownie sprawdzany pod kątem DNS/public IP przed dostarczeniem. Odrzucenie przez politykę SSRF jest traktowane jako błąd trwały i parkowane do ręcznego przeglądu. Walidacja DNS i późniejsze połączenie HTTP nadal nie są przypięte do tego samego adresu IP; dla środowiska produkcyjnego wymagane jest dodatkowe ograniczenie egressu sieciowego do publicznych adresów i blokada dostępu do sieci prywatnych.
 
 ## Kontrakty
 
