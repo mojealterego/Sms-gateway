@@ -106,7 +106,7 @@ Drugi argument \`call\` musi dokładnie odpowiadać numerowi z backendowego \`al
 
 Softphone wymaga \`freeswitch_mode=esl\`, aktywnego SIP WebSocket przez WSS (wyjątek dla loopback w development) oraz nieprzeterminowanych poświadczeń SIP/TURN. W trybie symulatora połączenia SIP nie są zestawiane. Tokeny mają ograniczony TTL; po wygaśnięciu należy pobrać nowy token i ponownie zarejestrować agenta. Nagrywanie rozmów pozostaje wyłączone.
 
-Gdy backend przyjmie originate, ale SIP INVITE nie dotrze do agenta, klient czeka maksymalnie 45 sekund. Przed ponowieniem sprawdź CDR. Backend nie udostępnia jeszcze anulowania oczekującego originate, dlatego \`hangup()\` nie udaje, że potrafi anulować polecenie przed utworzeniem dialogu SIP.
+Gdy backend przyjmie originate, ale SIP INVITE nie dotrze do agenta, klient czeka maksymalnie 45 sekund. Po timeout pozostawia stan \`CALLING\` i blokuje kolejne originate — samo wygaśnięcie lokalnego timera nie dowodzi, że PBX nie zestawi połączenia. Najpierw sprawdź CDR. Dopiero po ręcznym rozstrzygnięciu operator może jawnie wywołać \`disconnect()\` i ponownie zarejestrować softphone. Backend nie udostępnia jeszcze anulowania oczekującego originate, dlatego \`hangup()\` nie udaje, że potrafi anulować polecenie przed utworzeniem dialogu SIP. Ponowne \`connect()\` podczas aktywnej sesji lub nierozstrzygniętego originate jest odrzucane.
 
 Testy softphone są w \`frontend/src/webrtcPhone.test.ts\`; \`npm test\` uruchamia je przez Vitest. Produkcyjny \`npm run build\` wymaga PASS typecheck i całego zestawu testów przed zbudowaniem statycznego bundla.
 
