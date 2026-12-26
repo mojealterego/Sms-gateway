@@ -368,7 +368,7 @@ export class WebRtcPhone {
     if (!invitation) {
       if (this.pendingOutboundTarget) {
         throw new Error(
-          "FreeSWITCH przyjął żądanie, ale nie utworzył jeszcze sesji SIP. " +
+          "Wynik originate jest nierozstrzygnięty; FreeSWITCH mógł już przyjąć żądanie, ale sesja SIP nie dotarła. " +
           "Backend nie udostępnia anulowania oczekującego originate; nie można bezpiecznie potwierdzić rozłączenia.",
         );
       }
