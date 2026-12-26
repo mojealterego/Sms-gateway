@@ -120,7 +120,7 @@ docker compose build frontend
 docker compose up -d frontend
 ```
 
-`frontend/package-lock.json` nie występuje obecnie w repozytorium, dlatego build używa `npm install`. Dla w pełni powtarzalnych buildów należy dodać i utrzymywać lockfile, a następnie przełączyć instalację na `npm ci`.
+Manifest `frontend/package.json` przypina bez zakresów semver React/React DOM 19.3.1, Vite 8.4.6, `@vitejs/plugin-react` 6.4.0, TypeScript 7.1.2 oraz odpowiadające typy React. Wymagany jest Node >=22.12; Docker używa Node 26. Skrypt `typecheck` uruchamia `tsc --noEmit`, a `build` wykonuje typecheck przed `vite build`. `preview` używa portu 4173; nie zastępuje produkcyjnego Nginx. `frontend/package-lock.json` nadal nie występuje w repozytorium, więc obraz wykonuje `npm install`. Wersje bezpośrednich zależności są przypięte, ale zależności przechodnie nie są jeszcze w pełni powtarzalne. Lockfile musi zostać wygenerowany przez `npm install --package-lock-only` w środowisku z dostępem do npm registry, zweryfikowany, a następnie build powinien przejść na `npm ci`.
 
 ## Kontrakty
 
