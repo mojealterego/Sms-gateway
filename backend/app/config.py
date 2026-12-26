@@ -158,6 +158,7 @@ class Settings(BaseSettings):
             "INTERNAL_CALLBACK_SECRET": self.internal_callback_secret,
             "SIP_JWT_SECRET": self.sip_jwt_secret,
             "TURN_SHARED_SECRET": self.turn_shared_secret,
+            "JASMIN_DLR_TOKEN": self.jasmin_dlr_token,
         }
         weak_markers = ("local-dev-", "change-before-production", "change-me", "changeme")
         for name, secret in required_secrets.items():
@@ -167,8 +168,6 @@ class Settings(BaseSettings):
 
         if self.jasmin_mode == "http" and len(reveal_secret(self.jasmin_password)) < 16:
             raise ValueError("JASMIN_PASSWORD must contain at least 16 characters in HTTP mode")
-        if self.jasmin_mode == "http" and len(reveal_secret(self.jasmin_dlr_token)) < 32:
-            raise ValueError("JASMIN_DLR_TOKEN must contain at least 32 characters in HTTP mode")
         if self.freeswitch_mode == "esl" and len(reveal_secret(self.freeswitch_password)) < 16:
             raise ValueError("FREESWITCH_PASSWORD must contain at least 16 characters in ESL mode")
 
