@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import Any
 
 import httpx
@@ -128,6 +129,13 @@ class JasminClient:
         callback_url = settings.jasmin_dlr_url
         if not callback_url.startswith("https://") and settings.app_env == "production":
             raise JasminError("Jasmin DLR callback must use HTTPS in production")
+        callback_parts = urlsplit(callback_url)
+        callback_query = dict(parse_qsl(callback_parts.query, keep_blank_values=True))
+        if "token" in callback_query:
+            raise JasminError("Jasmin DLR callback URL must not contain a preconfigured token")
+        callback_query["token"] = reveal_secret(settings.jasmin_dlr_token)
+        callback_url = urlunsplit((callback_parts.scheme, callback_parts.netloc,
+                                   callback_parts.path, urlencode(callback_query), ""))
 
         payload = {
             "username": settings.jasmin_username,
