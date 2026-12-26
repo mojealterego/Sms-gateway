@@ -1,0 +1,14 @@
+<include><context name="default">
+  <extension name="outbound-pl-mobile">
+    <condition field="destination_number" expression="^(\+48[1-9][0-9]{8})$">
+      <action application="set" data="hangup_after_bridge=true"/>
+      <action application="bridge" data="sofia/gateway/pl-mobile-primary/$1"/>
+    </condition>
+  </extension>
+  <extension name="reject-unverified-destination">
+    <condition field="destination_number" expression=".*">
+      <action application="respond" data="403"/>
+      <action application="hangup" data="CALL_REJECTED"/>
+    </condition>
+  </extension>
+</context></include>

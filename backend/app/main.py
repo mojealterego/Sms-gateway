@@ -1,0 +1,363 @@
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime,timezone,timedelta
+from fastapi import Depends,FastAPI,Header,HTTPException,Request,WebSocket,WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+from redis.asyncio import Redis
+
+from .config import settings
+from .db import SessionLocal,close_db,get_db
+from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
+from .jasmin_client import JasminClient,JasminError
+from .number_pool import rotate_sender,select_sender
+from .schemas import ConsentCreate,JasminDlr,JasminMo,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest
+from .security import BudgetGuard,SecurityError,SlidingWindowLimiter,validate_webhook_url,verify_api_key,verify_callback_signature
+from .sms_utils import calculate_segments,normalize_smsc_id
+from .workers import expiry_loop
+from .ws_manager import ws_manager
+
+logging.basicConfig(level=getattr(logging,settings.log_level.upper(),logging.INFO))
+logger=logging.getLogger("gateway")
+bearer=HTTPBearer(auto_error=False)
+jasmin=JasminClient()
+freeswitch=FreeSwitchESL()
+redis_client=None
+limiter=None
+budget=None
+worker_stop=asyncio.Event()
+worker_task=None
+
+async def require_api_key(credentials:HTTPAuthorizationCredentials|None=Depends(bearer))->str:
+    token=credentials.credentials if credentials else None
+    if not verify_api_key(token):
+        raise HTTPException(401,"Invalid API credentials",headers={"WWW-Authenticate":"Bearer"})
+    return settings.default_tenant_id
+
+@asynccontextmanager
+async def lifespan(_:FastAPI):
+    global redis_client,limiter,budget,worker_task
+    redis_client=Redis.from_url(settings.redis_url,decode_responses=True)
+    limiter=SlidingWindowLimiter(redis_client)
+    budget=BudgetGuard(redis_client)
+    try:
+        await redis_client.ping()
+    except Exception:
+        if settings.app_env=="production":
+            raise RuntimeError("Redis is mandatory in production")
+        logger.warning("redis_unavailable_local_mode")
+    worker_stop.clear()
+    worker_task=asyncio.create_task(expiry_loop(worker_stop))
+    yield
+    worker_stop.set()
+    if worker_task:
+        await worker_task
+    if redis_client:
+        await redis_client.aclose()
+    await close_db()
+
+app=FastAPI(title="PL Telco Gateway",version="0.1.0",lifespan=lifespan)
+app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:8080","http://localhost:5173"],
+    allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],
+    allow_headers=["Authorization","Content-Type","Idempotency-Key","X-Jasmin-Signature"])
+
+@app.get("/health/live")
+async def health_live():
+    return {"status":"ok"}
+
+@app.get("/health/ready")
+async def health_ready(db:AsyncSession=Depends(get_db)):
+    await db.execute(text("SELECT 1"))
+    if redis_client:
+        await redis_client.ping()
+    return {"status":"ready","sms_mode":settings.jasmin_mode,"voice_mode":settings.freeswitch_mode}
+
+@app.post("/v1/sms/send")
+async def send_sms(payload:SendSmsRequest,tenant:str=Depends(require_api_key),
+                   idem:str|None=Header(default=None,alias="Idempotency-Key"),
+                   db:AsyncSession=Depends(get_db)):
+    if not idem or len(idem)>128:
+        raise HTTPException(400,"Valid Idempotency-Key is required")
+    if payload.pool_strategy==PoolStrategy.pinned_number_id and not payload.pinned_number_id:
+        raise HTTPException(422,"pinned_number_id is required")
+    if payload.webhook_url:
+        try:
+            validate_webhook_url(payload.webhook_url)
+        except SecurityError as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+    calculated=calculate_segments(payload.body,payload.strip_diacritics)
+    if calculated["parts_count"]>10:
+        raise HTTPException(422,"SMS exceeds the 10-part safety limit")
+    digest=hashlib.sha256(json.dumps(payload.model_dump(mode="json"),sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+    if payload.purpose.value=="MARKETING":
+        consent=(await db.execute(text("""
+          SELECT 1 FROM consent_registry WHERE tenant_id=:tenant AND recipient_e164=:recipient
+            AND purpose='MARKETING' AND status='ACTIVE'
+        """),{"tenant":tenant,"recipient":payload.to})).scalar_one_or_none()
+        if not consent:
+            raise HTTPException(403,"Active marketing consent is required")
+    opted_out=(await db.execute(text("""
+      SELECT 1 FROM opt_outs WHERE tenant_id=:tenant AND recipient_e164=:recipient
+    """),{"tenant":tenant,"recipient":payload.to})).scalar_one_or_none()
+    if opted_out:
+        raise HTTPException(403,"Recipient has opted out")
+    await db.commit()
+
+    try:
+        await limiter.check(tenant+":"+payload.to)
+        await budget.reserve(tenant,calculated["parts_count"])
+    except SecurityError as exc:
+        raise HTTPException(429,str(exc)) from exc
+
+    message_id=str(uuid.uuid4())
+    thread_id=str(uuid.uuid5(uuid.NAMESPACE_URL,tenant+":"+payload.to))
+    try:
+        async with db.begin():
+            await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k,0))"),
+                             {"k":tenant+":"+idem})
+            old=(await db.execute(text("""
+              SELECT request_hash,response_json FROM api_idempotency
+              WHERE tenant_id=:tenant AND idempotency_key=:key
+            """),{"tenant":tenant,"key":idem})).mappings().first()
+            if old:
+                if old["request_hash"]!=digest:
+                    raise HTTPException(409,"Idempotency key reused with different request")
+                if old["response_json"]:
+                    return dict(old["response_json"])
+                raise HTTPException(409,"Original request is still in progress")
+            sender=await select_sender(db,tenant,payload.to,payload.pool_strategy,payload.pinned_number_id)
+            await db.execute(text("""
+              INSERT INTO sms_messages(id,tenant_id,thread_id,direction,number_id,remote_e164,body,encoding,parts_count,agg_status)
+              VALUES(:id,:tenant,:thread,'MT',:number,:recipient,:body,:encoding,:parts,'QUEUED')
+            """),{"id":message_id,"tenant":tenant,"thread":thread_id,"number":sender["id"],
+                  "recipient":payload.to,"body":calculated["text"],"encoding":calculated["encoding"],
+                  "parts":calculated["parts_count"]})
+            await db.execute(text("""
+              INSERT INTO api_idempotency(tenant_id,idempotency_key,request_hash,status)
+              VALUES(:tenant,:key,:hash,'IN_PROGRESS')
+            """),{"tenant":tenant,"key":idem,"hash":digest})
+    except HTTPException:
+        raise
+    except LookupError as exc:
+        raise HTTPException(503,str(exc)) from exc
+
+    try:
+        provider_ids=await jasmin.send_sms(payload.to,sender["e164_number"],calculated["text"],calculated["parts_count"])
+        if len(provider_ids)!=calculated["parts_count"]:
+            raise JasminError("Provider did not return one correlatable ID per SMS segment")
+        response={"message_id":message_id,"thread_id":thread_id,"from":sender["e164_number"],
+                  "encoding":calculated["encoding"],"parts_count":calculated["parts_count"],
+                  "status":"ENROUTE","provider_ids_count":len(provider_ids)}
+        async with db.begin():
+            for seq,provider_id in enumerate(provider_ids,1):
+                await db.execute(text("""
+                  INSERT INTO sms_parts_dlr(message_id,part_seq,carrier_id,smsc_msg_id,dlr_state)
+                  VALUES(:message,:seq,:carrier,:smsc,'ENROUTE')
+                  ON CONFLICT(carrier_id,smsc_msg_id) DO NOTHING
+                """),{"message":message_id,"seq":seq,"carrier":sender["carrier_id"],
+                      "smsc":normalize_smsc_id(provider_id)})
+            await db.execute(text("""
+              UPDATE sms_messages SET agg_status='ENROUTE',provider_message_id=:provider WHERE id=:id
+            """),{"provider":provider_ids[0],"id":message_id})
+            await db.execute(text("""
+              UPDATE api_idempotency SET status='COMPLETED',response_json=CAST(:response AS jsonb)
+              WHERE tenant_id=:tenant AND idempotency_key=:key
+            """),{"response":json.dumps(response),"tenant":tenant,"key":idem})
+            if payload.webhook_url:
+                await db.execute(text("""
+                  INSERT INTO webhook_outbox(tenant_id,event_type,destination_url,payload)
+                  VALUES(:tenant,'sms.accepted',:url,CAST(:response AS jsonb))
+                """),{"tenant":tenant,"url":payload.webhook_url,"response":json.dumps(response)})
+        await ws_manager.publish(tenant,{"type":"sms.status",**response})
+        return response
+    except Exception as exc:
+        logger.error("sms_submission_failed message_id=%s error_type=%s",message_id,type(exc).__name__)
+        async with db.begin():
+            await db.execute(text("""
+              UPDATE sms_messages SET agg_status='UNKNOWN' WHERE id=:id AND agg_status='QUEUED'
+            """),{"id":message_id})
+            await db.execute(text("""
+              UPDATE api_idempotency SET status='FAILED' WHERE tenant_id=:tenant AND idempotency_key=:key
+            """),{"tenant":tenant,"key":idem})
+        raise HTTPException(502,"Provider result uncertain; inspect message status before retry") from exc
+
+@app.get("/v1/sms/{message_id}")
+async def get_sms(message_id:str,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
+    try:
+        uuid.UUID(message_id)
+    except ValueError as exc:
+        raise HTTPException(422,"Invalid message id") from exc
+    message=(await db.execute(text("""
+      SELECT id,thread_id,direction,remote_e164,body,encoding,parts_count,agg_status,created_at
+      FROM sms_messages WHERE id=:id AND tenant_id=:tenant
+    """),{"id":message_id,"tenant":tenant})).mappings().first()
+    if not message:
+        raise HTTPException(404,"Message not found")
+    parts=(await db.execute(text("""
+      SELECT part_seq,carrier_id,smsc_msg_id,dlr_state,network_err,done_at
+      FROM sms_parts_dlr WHERE message_id=:id ORDER BY part_seq
+    """),{"id":message_id})).mappings().all()
+    return {"message":dict(message),"parts":[dict(item) for item in parts]}
+
+@app.post("/v1/consents")
+async def create_consent(payload:ConsentCreate,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
+    if payload.purpose not in {"MARKETING","SERVICE","VOICE_RECORDING"}:
+        raise HTTPException(422,"Unsupported consent purpose")
+    await db.execute(text("""
+      INSERT INTO consent_registry(tenant_id,recipient_e164,purpose,status,legal_basis,source,evidence_reference)
+      VALUES(:tenant,:recipient,:purpose,'ACTIVE',:basis,:source,:evidence)
+      ON CONFLICT(tenant_id,recipient_e164,purpose) DO UPDATE SET status='ACTIVE',
+       legal_basis=EXCLUDED.legal_basis,source=EXCLUDED.source,evidence_reference=EXCLUDED.evidence_reference,
+       granted_at=now(),withdrawn_at=NULL
+    """),{"tenant":tenant,"recipient":payload.recipient_e164,"purpose":payload.purpose,
+          "basis":payload.legal_basis,"source":payload.source,"evidence":payload.evidence_reference})
+    await db.commit()
+    return {"status":"ACTIVE","recipient":payload.recipient_e164,"purpose":payload.purpose}
+
+@app.post("/v1/numbers/{number_id}/rotate")
+async def rotate_number(number_id:str,payload:RotateNumberRequest,tenant:str=Depends(require_api_key),
+                        db:AsyncSession=Depends(get_db)):
+    recipient=(await db.execute(text("""
+      SELECT recipient_e164 FROM sticky_sender_routes WHERE tenant_id=:tenant AND number_id=:number
+      ORDER BY last_activity DESC LIMIT 1
+    """),{"tenant":tenant,"number":number_id})).scalar_one_or_none()
+    await db.commit()
+    if not recipient:
+        raise HTTPException(404,"No sticky route uses this number")
+    try:
+        async with db.begin():
+            selected=await rotate_sender(db,tenant,recipient,payload.new_number_id,payload.quarantine_previous)
+    except (LookupError,ValueError) as exc:
+        raise HTTPException(409,str(exc)) from exc
+    return {"recipient":recipient,"previous_number_id":number_id,
+            "number_id":str(selected["id"]),"from":selected["e164_number"]}
+
+@app.post("/internal/jasmin/dlr")
+async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=None)):
+    raw=await request.body()
+    if not verify_callback_signature(raw,x_jasmin_signature):
+        raise HTTPException(401,"Invalid callback signature")
+    try:
+        payload=JasminDlr.model_validate_json(raw)
+        smsc_id=normalize_smsc_id(payload.message_id)
+    except Exception as exc:
+        raise HTTPException(422,"Invalid DLR payload") from exc
+    status=jasmin.canonical_status(payload.message_status)
+    async with SessionLocal() as db:
+        async with db.begin():
+            row=(await db.execute(text("""
+              UPDATE sms_parts_dlr SET dlr_state=:status,network_err=:error,
+                done_at=CASE WHEN :status IN('DELIVRD','EXPIRED','UNDELIV') THEN now() ELSE done_at END
+              WHERE smsc_msg_id=:id RETURNING message_id
+            """),{"status":status,"error":payload.err,"id":smsc_id})).first()
+            if not row:
+                return {"ack":"unknown_message"}
+            await db.execute(text("""
+              UPDATE sms_messages m SET agg_status=(
+                SELECT CASE WHEN bool_and(d.dlr_state='DELIVRD') THEN 'DELIVRD'
+                  WHEN bool_or(d.dlr_state='UNDELIV') THEN 'PARTIAL'
+                  WHEN bool_or(d.dlr_state='EXPIRED') THEN 'EXPIRED' ELSE 'ENROUTE' END
+                FROM sms_parts_dlr d WHERE d.message_id=m.id
+              ) WHERE m.id=:message
+            """),{"message":row.message_id})
+            tenant=(await db.execute(text("SELECT tenant_id FROM sms_messages WHERE id=:id"),
+                                     {"id":row.message_id})).scalar_one()
+    await ws_manager.publish(str(tenant),{"type":"sms.dlr","message_id":str(row.message_id),"status":status})
+    return {"ack":"accepted"}
+
+@app.post("/internal/jasmin/mo")
+async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=None)):
+    raw=await request.body()
+    if not verify_callback_signature(raw,x_jasmin_signature):
+        raise HTTPException(401,"Invalid callback signature")
+    try:
+        payload=JasminMo.model_validate_json(raw)
+    except Exception as exc:
+        raise HTTPException(422,"Invalid MO payload") from exc
+    if not payload.from_.startswith("+48") or len(payload.from_)!=12:
+        raise HTTPException(422,"MO sender must be Polish E.164")
+    async with SessionLocal() as db:
+        async with db.begin():
+            number=(await db.execute(text("""
+              SELECT id,tenant_id FROM number_pool WHERE e164_number=:to AND status='ACTIVE'
+                AND capabilities->>'sms_mo'='true'
+            """),{"to":payload.to})).mappings().first()
+            if not number:
+                return {"ack":"unknown_did"}
+            tenant=str(number["tenant_id"])
+            thread=str(uuid.uuid5(uuid.NAMESPACE_URL,tenant+":"+payload.from_))
+            message_id=str(uuid.uuid4())
+            await db.execute(text("""
+              INSERT INTO sms_messages(id,tenant_id,thread_id,direction,number_id,remote_e164,body,encoding,parts_count,agg_status)
+              VALUES(:id,:tenant,:thread,'MO',:number,:sender,:body,'UCS2',1,'RECEIVED')
+            """),{"id":message_id,"tenant":tenant,"thread":thread,"number":number["id"],
+                  "sender":payload.from_,"body":payload.content})
+            if payload.content.strip().upper() in {"STOP","STOP ALL","UNSUBSCRIBE"}:
+                await db.execute(text("""
+                  INSERT INTO opt_outs(tenant_id,recipient_e164,source) VALUES(:tenant,:sender,'SMS_STOP')
+                  ON CONFLICT DO NOTHING
+                """),{"tenant":tenant,"sender":payload.from_})
+                await db.execute(text("""
+                  UPDATE consent_registry SET status='WITHDRAWN',withdrawn_at=now()
+                  WHERE tenant_id=:tenant AND recipient_e164=:sender AND purpose='MARKETING'
+                """),{"tenant":tenant,"sender":payload.from_})
+    await ws_manager.publish(tenant,{"type":"sms.received","message_id":message_id,
+                                     "thread_id":thread,"from":payload.from_,"body":payload.content})
+    return {"ack":"accepted","message_id":message_id}
+
+@app.post("/v1/voice/webrtc-token")
+async def webrtc_token(tenant:str=Depends(require_api_key)):
+    expires=datetime.now(timezone.utc)+timedelta(seconds=settings.turn_ttl_seconds)
+    username=str(int(expires.timestamp()))+":"+tenant
+    credential=base64.b64encode(hmac.new(settings.turn_shared_secret.encode(),username.encode(),hashlib.sha1).digest()).decode()
+    import jwt
+    token=jwt.encode({"tenant":tenant,"sub":"operator","exp":int(expires.timestamp())},
+                     settings.sip_jwt_secret,algorithm="HS256")
+    return {"token":token,"expires_at":expires.isoformat(),"sip_wss_url":settings.sip_wss_url,
+      "turn":{"urls":["turn:"+settings.turn_host+":"+str(settings.turn_port)+"?transport=udp"],
+              "username":username,"credential":credential},"mode":settings.freeswitch_mode}
+
+@app.post("/v1/voice/calls")
+async def voice_call(payload:VoiceCallRequest,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
+    number=(await db.execute(text("""
+      SELECT id,e164_number FROM number_pool WHERE id=:id AND tenant_id=:tenant AND status='ACTIVE'
+        AND capabilities->>'voice_out'='true' AND verified_at IS NOT NULL
+    """),{"id":payload.from_number_id,"tenant":tenant})).mappings().first()
+    await db.commit()
+    if not number:
+        raise HTTPException(403,"Caller ID is not a verified number assigned to tenant")
+    try:
+        call=await freeswitch.originate(number["e164_number"],payload.to)
+    except FreeSwitchError as exc:
+        raise HTTPException(503,str(exc)) from exc
+    call_id=uuid.UUID(call.removeprefix("SIM-CALL-").removeprefix("FS-CALL-")) if call.startswith(("SIM-CALL-","FS-CALL-")) else uuid.uuid4()
+    await db.execute(text("""
+      INSERT INTO voice_cdrs(call_uuid,tenant_id,number_id,direction,caller_e164,callee_e164,consent_basis)
+      VALUES(:id,:tenant,:number,'OUTBOUND',:caller,:callee,:basis)
+    """),{"id":str(call_id),"tenant":tenant,"number":number["id"],
+          "caller":number["e164_number"],"callee":payload.to,"basis":payload.consent_basis})
+    await db.commit()
+    return {"call_uuid":call,"status":"ORIGINATING","from":number["e164_number"],"to":payload.to}
+
+@app.websocket("/v1/ws")
+async def websocket_endpoint(websocket:WebSocket,token:str):
+    if not verify_api_key(token):
+        await websocket.close(code=1008)
+        return
+    tenant=settings.default_tenant_id
+    await ws_manager.connect(tenant,websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        await ws_manager.disconnect(tenant,websocket)

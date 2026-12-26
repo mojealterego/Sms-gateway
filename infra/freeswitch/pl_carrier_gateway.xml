@@ -1,0 +1,12 @@
+<include><gateway name="pl-mobile-primary">
+  <!-- Configure only with SIP credentials issued for a licensed carrier trunk. -->
+  <param name="realm" value="@@CARRIER_SIP_HOST@@"/>
+  <param name="username" value="@@CARRIER_SIP_USERNAME@@"/>
+  <param name="password" value="@@CARRIER_SIP_PASSWORD@@"/>
+  <param name="register" value="false"/>
+  <param name="caller-id-in-from" value="true"/>
+  <param name="retry-seconds" value="30"/>
+  <param name="ping" value="25"/>
+  <param name="codec-prefs" value="PCMA,PCMU"/>
+  <param name="rtp-timeout-sec" value="60"/>
+</gateway></include>
