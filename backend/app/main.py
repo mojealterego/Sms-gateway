@@ -22,7 +22,7 @@ from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .jasmin_dlr import JasminDlrError,parse_native_dlr
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
-from .schemas import (ConsentCreate,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
+from .schemas import (ConsentCreate,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
 from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
 from .sms_utils import calculate_segments,is_opt_out_message,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
@@ -955,6 +955,58 @@ async def list_voice_cdrs(tenant:str=Depends(require_api_key),db:AsyncSession=De
       LIMIT 100
     """),{"tenant":tenant})
     return [dict(row) for row in result.mappings().all()]
+
+
+@app.post("/internal/voice/inbound-route")
+async def resolve_inbound_call_route(
+    request:Request,
+    x_internal_signature:str|None=Header(default=None,alias="X-Internal-Signature"),
+    db:AsyncSession=Depends(get_db),
+):
+    raw=await request.body()
+    if not raw or len(raw)>4096:
+        raise HTTPException(422,"Invalid inbound route request size")
+    if not verify_callback_signature(raw,x_internal_signature):
+        raise HTTPException(401,"Invalid internal callback signature")
+    try:
+        payload=InboundRouteRequest.model_validate_json(raw)
+    except Exception as exc:
+        raise HTTPException(422,"Invalid inbound route request") from exc
+
+    result=await db.execute(text("""
+      SELECT np.id,np.tenant_id,np.e164_number,ssr.assigned_agent
+      FROM number_pool np
+      LEFT JOIN sticky_sender_routes ssr
+        ON ssr.tenant_id=np.tenant_id
+       AND ssr.number_id=np.id
+       AND ssr.recipient_e164=:caller
+      WHERE np.e164_number=:did
+        AND np.status='ACTIVE'
+        AND np.verified_at IS NOT NULL
+        AND np.capabilities @> CAST('{"voice_in":true}' AS jsonb)
+      LIMIT 1
+    """),{"caller":payload.caller,"did":payload.did})
+    row=result.mappings().first()
+    if not row:
+        raise HTTPException(404,"No verified inbound voice DID matches this route")
+    if row["assigned_agent"] is None:
+        raise HTTPException(409,"The inbound DID has no assigned agent; no fallback agent is configured")
+
+    tenant=str(row["tenant_id"])
+    agent_id=str(row["assigned_agent"])
+    event={
+        "caller_e164":payload.caller,
+        "did_e164":payload.did,
+        "number_id":str(row["id"]),
+        "assigned_agent_id":agent_id,
+    }
+    await db.commit()
+    await ws_manager.publish(tenant,{"type":"call.incoming",**event})
+    return {
+        "target_agent_id":agent_id,
+        "tenant_id":tenant,
+        "number_id":str(row["id"]),
+    }
 
 
 @app.post("/v1/voice/calls")
