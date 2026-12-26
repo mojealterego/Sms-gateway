@@ -50,7 +50,10 @@ def test_outbound_requires_verified_backend_marker_and_polish_cli():
     assert re.fullmatch(conditions["${origination_caller_id_number}"], "+48600100200")
     assert not re.fullmatch(conditions["destination_number"], "+442071838750")
     assert not re.fullmatch(conditions["${gateway_verified_cli}"], "false")
-    assert not re.fullmatch(conditions["${origination_caller_id_number}"], "+48701234567")
+    restricted_cli = _extensions()[1].find("condition").attrib["expression"]
+    assert re.fullmatch(restricted_cli, "+48701234567")
+    assert re.fullmatch(restricted_cli, "+48801234567")
+    assert not re.fullmatch(restricted_cli, "+48600100200")
 
 
 def test_route_uses_configured_gateway_and_has_no_spoof_or_recording_shortcuts():
