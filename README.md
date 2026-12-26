@@ -44,6 +44,14 @@ Baza startuje bez numerów operatora. To zamierzone: aplikacja nie może wymyśl
 
 Wysyłka bez aktywnego numeru SMS MT zakończy się odpowiedzią 503. Połączenia wychodzące wymagają dodatkowo verified_at oraz voice_out=true.
 
+Limit `daily_sms_cap` jest liczony w segmentach SMS, a nie w samych żądaniach. Rezerwacja jest atomowa w PostgreSQL: licznik `daily_sms_sent` oraz `last_reset_date` aktualizują się w tej samej transakcji co przypisanie numeru i utworzenie rekordu wiadomości. Licznik zeruje się leniwie przy pierwszej rezerwacji numeru w nowym dniu według `CURRENT_DATE` bazy. Próby zakończone później błędem dostawcy lub bezpiecznikiem antyfraudowym pozostają policzone jako wykorzystana próba/segment; nie są automatycznie zwracane do puli.
+
+Dla istniejącej bazy wykonaj po backupie migrację `0003_number_pool_counters.sql`:
+
+    docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0003_number_pool_counters.sql
+
+Migracja odtwarza bieżące zużycie z `SUM(sms_messages.parts_count)`, zamiast zerować już wykorzystany limit. Nowe instalacje otrzymują wymagane kolumny bezpośrednio z `db/init.sql`.
+
 ## Kontrakty
 
 - POST /v1/sms/send — wymaga Authorization: Bearer ... i Idempotency-Key.
