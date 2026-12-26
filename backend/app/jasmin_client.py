@@ -32,7 +32,7 @@ class JasminClient:
         self.timeout = timeout or httpx.Timeout(12.0, connect=3.0)
 
     @staticmethod
-        if not re.fullmatch(r"\+?[1-9][0-9]{7,14}", to):
+    def _validate_submission(
         to: str,
         source: str,
         content: str,
@@ -40,7 +40,7 @@ class JasminClient:
         parts_count: int,
         message_uuid: str,
     ) -> None:
-        if not re.fullmatch(r"\\+?[1-9][0-9]{7,14}", to):
+        if not re.fullmatch(r"\+?[1-9][0-9]{7,14}", to):
             raise JasminError("Invalid destination address")
         if not re.fullmatch(r"[A-Za-z0-9+_.-]{1,20}", source):
             raise JasminError("Invalid source address")
