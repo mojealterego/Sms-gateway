@@ -170,6 +170,14 @@ app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:8080","http:/
 async def health_live():
     return {"status":"ok"}
 
+@app.get("/health")
+async def health():
+    return {
+        "status": "ok",
+        "sms_mode": settings.jasmin_mode,
+        "voice_mode": settings.freeswitch_mode,
+    }
+
 @app.get("/health/ready")
 async def health_ready(db:AsyncSession=Depends(get_db)):
     await db.execute(text("SELECT 1"))
@@ -307,20 +315,75 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
 @app.get("/v1/sms/{message_id}")
 async def get_sms(message_id:str,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
     try:
-        uuid.UUID(message_id)
-    except ValueError as exc:
+        canonical_id=str(uuid.UUID(message_id))
+    except (ValueError,TypeError) as exc:
         raise HTTPException(422,"Invalid message id") from exc
     message=(await db.execute(text("""
-      SELECT id,thread_id,direction,remote_e164,body,encoding,parts_count,agg_status,created_at
-      FROM sms_messages WHERE id=:id AND tenant_id=:tenant
-    """),{"id":message_id,"tenant":tenant})).mappings().first()
+      SELECT m.id,m.thread_id,m.direction,np.e164_number AS from_number,
+             m.remote_e164,m.body,m.encoding,m.parts_count,m.agg_status,
+             m.created_at,m.finalized_at
+      FROM sms_messages m
+      JOIN number_pool np ON np.id=m.number_id AND np.tenant_id=m.tenant_id
+      WHERE m.id=CAST(:id AS uuid) AND m.tenant_id=CAST(:tenant AS uuid)
+    """),{"id":canonical_id,"tenant":tenant})).mappings().first()
     if not message:
         raise HTTPException(404,"Message not found")
     parts=(await db.execute(text("""
-      SELECT part_seq,carrier_id,smsc_msg_id,dlr_state,network_err,done_at
-      FROM sms_parts_dlr WHERE message_id=:id ORDER BY part_seq
-    """),{"id":message_id})).mappings().all()
-    return {"message":dict(message),"parts":[dict(item) for item in parts]}
+      SELECT part_seq,carrier_id,jasmin_msg_id,smsc_msg_id,dlr_state,
+             network_err,submitted_at,done_at
+      FROM sms_parts_dlr
+      WHERE message_id=CAST(:id AS uuid)
+      ORDER BY part_seq
+    """),{"id":canonical_id})).mappings().all()
+    return {"message":dict(message),"parts":[dict(item) for item in parts)}
+
+
+@app.get("/v1/threads")
+async def list_threads(tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
+    result=await db.execute(text("""
+      SELECT DISTINCT ON (m.remote_e164)
+             m.remote_e164,m.thread_id,m.id AS last_message_id,
+             m.body AS last_body,m.direction AS last_direction,
+             m.agg_status AS last_status,m.created_at AS last_at,
+             np.e164_number AS sticky_number,np.id AS sticky_number_id
+      FROM sms_messages m
+      LEFT JOIN sticky_sender_routes ssr
+        ON ssr.tenant_id=m.tenant_id
+       AND ssr.recipient_e164=m.remote_e164
+      LEFT JOIN number_pool np
+        ON np.id=COALESCE(ssr.number_id,m.number_id)
+       AND np.tenant_id=m.tenant_id
+      WHERE m.tenant_id=CAST(:tenant AS uuid)
+      ORDER BY m.remote_e164,m.created_at DESC,m.id DESC
+    """),{"tenant":tenant})
+    rows=[dict(row) for row in result.mappings().all()]
+    rows.sort(key=lambda row:row["last_at"],reverse=True)
+    return rows
+
+
+@app.get("/v1/threads/{remote_e164}/messages")
+async def get_thread_messages(
+    remote_e164:str,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    try:
+        recipient=normalize_e164_pl(remote_e164)
+    except HTTPException:
+        raise
+    result=await db.execute(text("""
+      SELECT m.id,m.thread_id,m.direction,m.remote_e164,
+             np.e164_number AS pool_number,m.body,m.encoding,m.parts_count,
+             m.agg_status,m.created_at,m.finalized_at
+      FROM sms_messages m
+      JOIN number_pool np
+        ON np.id=m.number_id AND np.tenant_id=m.tenant_id
+      WHERE m.tenant_id=CAST(:tenant AS uuid)
+        AND m.remote_e164=:recipient
+      ORDER BY m.created_at ASC,m.id ASC
+    """),{"tenant":tenant,"recipient":recipient})
+    return [dict(row) for row in result.mappings().all()]
+
 
 @app.post("/v1/consents")
 async def create_consent(payload:ConsentCreate,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
@@ -336,6 +399,92 @@ async def create_consent(payload:ConsentCreate,tenant:str=Depends(require_api_ke
           "basis":payload.legal_basis,"source":payload.source,"evidence":payload.evidence_reference})
     await db.commit()
     return {"status":"ACTIVE","recipient":payload.recipient_e164,"purpose":payload.purpose}
+
+@app.get("/v1/numbers",response_model=list[NumberPoolOut])
+async def list_numbers(tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
+    result=await db.execute(text("""
+      SELECT id,e164_number,carrier_id,smpp_cid,sip_trunk_id,capabilities,
+             status,dlr_health_pct,daily_sms_cap,daily_sms_sent,
+             verified_at,verification_reference
+      FROM number_pool
+      WHERE tenant_id=CAST(:tenant AS uuid)
+      ORDER BY created_at ASC,id ASC
+      LIMIT 500
+    """),{"tenant":tenant})
+    return [NumberPoolOut.model_validate(dict(row)) for row in result.mappings().all()]
+
+
+@app.post("/v1/numbers",response_model=NumberPoolOut,status_code=201)
+async def add_number(
+    payload:NumberCreateRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    try:
+        check_geo_fencing(payload.e164_number)
+    except SecurityError as exc:
+        raise HTTPException(422,str(exc)) from exc
+
+    capabilities={
+        "sms_mt":payload.sms_mt,
+        "sms_mo":payload.sms_mo,
+        "voice_out":payload.voice_out,
+        "voice_in":payload.voice_in,
+    }
+    try:
+        async with db.begin():
+            result=await db.execute(text("""
+              INSERT INTO number_pool(
+                tenant_id,e164_number,carrier_id,smpp_cid,sip_trunk_id,
+                capabilities,daily_sms_cap,status
+              )
+              VALUES(
+                CAST(:tenant AS uuid),:e164,:carrier,:smpp,:trunk,
+                CAST(:capabilities AS jsonb),:daily_cap,'QUARANTINE'
+              )
+              RETURNING id,e164_number,carrier_id,smpp_cid,sip_trunk_id,
+                        capabilities,status,dlr_health_pct,daily_sms_cap,
+                        daily_sms_sent,verified_at,verification_reference
+            """),{
+                "tenant":tenant,
+                "e164":payload.e164_number,
+                "carrier":payload.carrier_id,
+                "smpp":payload.smpp_cid,
+                "trunk":payload.sip_trunk_id,
+                "capabilities":json.dumps(capabilities),
+                "daily_cap":payload.daily_sms_cap,
+            })
+            row=result.mappings().one()
+    except IntegrityError as exc:
+        raise HTTPException(409,"The number already exists or violates a database constraint") from exc
+    return NumberPoolOut.model_validate(dict(row))
+
+
+@app.patch("/v1/numbers/{number_id}/status")
+async def update_number_status(
+    number_id:uuid.UUID,
+    payload:NumberStatusUpdate,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    async with db.begin():
+        current=(await db.execute(text("""
+          SELECT verified_at,status
+          FROM number_pool
+          WHERE id=:number_id AND tenant_id=CAST(:tenant AS uuid)
+          FOR UPDATE
+        """),{"number_id":str(number_id),"tenant":tenant})).mappings().first()
+        if not current:
+            raise HTTPException(404,"Number not found")
+        if payload.status=="ACTIVE" and current["verified_at"] is None:
+            raise HTTPException(409,"A number cannot be activated before operator ownership verification")
+        await db.execute(text("""
+          UPDATE number_pool
+          SET status=:status
+          WHERE id=:number_id AND tenant_id=CAST(:tenant AS uuid)
+        """),{"status":payload.status,"number_id":str(number_id),"tenant":tenant})
+    return {"id":str(number_id),"status":payload.status}
+
 
 @app.post("/v1/numbers/{number_id}/rotate")
 async def rotate_number(number_id:str,payload:RotateNumberRequest,tenant:str=Depends(require_api_key),
@@ -628,6 +777,19 @@ async def webrtc_token(tenant:str=Depends(require_api_key)):
     return {"token":token,"expires_at":expires.isoformat(),"sip_wss_url":settings.sip_wss_url,
       "turn":{"urls":["turn:"+settings.turn_host+":"+str(settings.turn_port)+"?transport=udp"],
               "username":username,"credential":credential},"mode":settings.freeswitch_mode}
+
+@app.get("/v1/voice/cdrs")
+async def list_voice_cdrs(tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
+    result=await db.execute(text("""
+      SELECT call_uuid,direction,caller_e164,callee_e164,sip_hangup_code,
+             billsec,recording_uri,consent_basis,started_at,ended_at
+      FROM voice_cdrs
+      WHERE tenant_id=CAST(:tenant AS uuid)
+      ORDER BY started_at DESC,call_uuid DESC
+      LIMIT 100
+    """),{"tenant":tenant})
+    return [dict(row) for row in result.mappings().all()]
+
 
 @app.post("/v1/voice/calls")
 async def voice_call(payload:VoiceCallRequest,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
