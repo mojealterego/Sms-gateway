@@ -1,101 +1,1271 @@
-import {useMemo,useState,type FormEvent} from "react";
-import {ApiClient} from "./api";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import {
+  ApiClient,
+  type PoolNumber,
+  type SmsMessageItem,
+  type SmsPurpose,
+  type ThreadSummary,
+  type VoiceCdr,
+  type WebRtcClip,
+} from "./api";
+import type { PhoneState } from "./webrtcPhone";
+import { WebRtcPhone } from "./webrtcPhone";
 
-type UiState="Idle"|"Loading"|"Success"|"Empty"|"Error";
+type Tab = "sms" | "pool" | "voice";
+type UiState = "Idle" | "Loading" | "Success" | "Empty" | "Error";
+type WebSocketState = "OFFLINE" | "CONNECTING" | "CONNECTED" | "RETRYING";
 
-export default function App(){
-  const [apiKey,setApiKey]=useState(sessionStorage.getItem("gateway_api_key")??"");
-  const [to,setTo]=useState("");
-  const [body,setBody]=useState("");
-  const [purpose,setPurpose]=useState<"SERVICE"|"MARKETING">("SERVICE");
-  const [state,setState]=useState<UiState>("Idle");
-  const [message,setMessage]=useState("");
-  const [lastId,setLastId]=useState("");
-  const api=useMemo(()=>new ApiClient(apiKey),[apiKey]);
+const GSM7_BASIC = new Set(
+  Array.from(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà",
+  ),
+);
+const GSM7_EXTENSION = new Set(["\f", "^", "{", "}", "\\", "[", "~", "]", "|", "€"]);
+const MAX_SMS_LENGTH = 1530;
 
-  async function send(event:FormEvent){
-    event.preventDefault();
-    setState("Loading");
-    setMessage("");
-    try{
-      const result=await api.sendSms(to,body,purpose);
-      setLastId(result.message_id);
-      setMessage("Przyjęto: "+result.message_id+" · "+result.encoding+" · "+result.parts_count+" segment(y)");
-      setState("Success");
-    }catch(error){
-      setMessage(error instanceof Error?error.message:"Nieznany błąd");
-      setState("Error");
+interface SmsSegmentEstimate {
+  encoding: "GSM7" | "UCS2";
+  chars: number;
+  units: number;
+  parts: number;
+  maxPerPart: number;
+}
+
+interface GatewaySocketEvent {
+  type: string;
+  [key: string]: unknown;
+}
+
+function readStoredApiKey(): string {
+  try {
+    return window.sessionStorage.getItem("gateway_api_key") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function persistApiKey(value: string): void {
+  try {
+    if (value) {
+      window.sessionStorage.setItem("gateway_api_key", value);
+    } else {
+      window.sessionStorage.removeItem("gateway_api_key");
+    }
+  } catch {
+    // The UI still uses the in-memory key when storage is disabled.
+  }
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "Wystąpił nieznany błąd.";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeRecipientForThread(value: string): string {
+  const cleaned = value.trim().replace(/[\s()-]/g, "");
+  if (/^[0-9]{9}$/.test(cleaned)) {
+    return "+48" + cleaned;
+  }
+  if (/^48[0-9]{9}$/.test(cleaned)) {
+    return "+" + cleaned;
+  }
+  if (/^0048[0-9]{9}$/.test(cleaned)) {
+    return "+" + cleaned.slice(2);
+  }
+  return cleaned;
+}
+
+function countSmsSegments(text: string): SmsSegmentEstimate {
+  let septets = 0;
+  let isGsm7 = true;
+
+  for (const character of text) {
+    if (GSM7_BASIC.has(character)) {
+      septets += 1;
+    } else if (GSM7_EXTENSION.has(character)) {
+      septets += 2;
+    } else {
+      isGsm7 = false;
+      break;
     }
   }
 
-  async function inspect(){
-    if(!lastId){
-      setState("Empty");
-      setMessage("Brak wiadomości do sprawdzenia.");
+  if (isGsm7) {
+    const parts = septets <= 160 ? 1 : Math.ceil(septets / 153);
+    return {
+      encoding: "GSM7",
+      chars: text.length,
+      units: septets,
+      parts,
+      maxPerPart: septets <= 160 ? 160 : 153,
+    };
+  }
+
+  const units = text.length;
+  const parts = units <= 70 ? 1 : Math.ceil(units / 67);
+  return {
+    encoding: "UCS2",
+    chars: text.length,
+    units,
+    parts,
+    maxPerPart: units <= 70 ? 70 : 67,
+  };
+}
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) {
+    return "—";
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("pl-PL");
+}
+
+function formatBillsec(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) {
+    return "—";
+  }
+  return Math.max(0, Math.trunc(value)).toString();
+}
+
+function describeWebSocketState(state: WebSocketState): string {
+  switch (state) {
+    case "CONNECTED":
+      return "WebSocket: połączony";
+    case "CONNECTING":
+      return "WebSocket: łączenie";
+    case "RETRYING":
+      return "WebSocket: ponawianie";
+    default:
+      return "WebSocket: offline";
+  }
+}
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>("sms");
+  const [apiKey, setApiKey] = useState<string>(readStoredApiKey);
+  const api = useMemo(() => new ApiClient(apiKey), [apiKey]);
+
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [selectedRemote, setSelectedRemote] = useState("");
+  const [messages, setMessages] = useState<SmsMessageItem[]>([]);
+  const [numbers, setNumbers] = useState<PoolNumber[]>([]);
+  const [cdrs, setCdrs] = useState<VoiceCdr[]>([]);
+  const [notice, setNotice] = useState("");
+  const [loadState, setLoadState] = useState<UiState>("Idle");
+  const [webSocketState, setWebSocketState] = useState<WebSocketState>("OFFLINE");
+
+  const [toInput, setToInput] = useState("");
+  const [smsBody, setSmsBody] = useState("");
+  const [smsPurpose, setSmsPurpose] = useState<SmsPurpose>("SERVICE");
+  const [stripPolish, setStripPolish] = useState(false);
+  const [strategy, setStrategy] = useState<"sticky" | "pinned_number_id" | "round_robin">("sticky");
+  const [pinnedNumberId, setPinnedNumberId] = useState("");
+
+  const [newE164, setNewE164] = useState("");
+  const [newCarrier, setNewCarrier] = useState("");
+  const [newDailyCap, setNewDailyCap] = useState("2000");
+  const [poolActionId, setPoolActionId] = useState<string | null>(null);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const phoneRef = useRef<WebRtcPhone | null>(null);
+  const selectedRemoteRef = useRef(selectedRemote);
+  const [phoneState, setPhoneState] = useState<PhoneState>("OFFLINE");
+  const [callTarget, setCallTarget] = useState("");
+  const [selectedClipId, setSelectedClipId] = useState("");
+  const [allowedClips, setAllowedClips] = useState<WebRtcClip[]>([]);
+  const [incomingCaller, setIncomingCaller] = useState("");
+  const [isMuted, setIsMuted] = useState(false);
+  const [phoneActionState, setPhoneActionState] = useState<UiState>("Idle");
+
+  const segmentEstimate = useMemo(() => countSmsSegments(smsBody), [smsBody]);
+  const activeNumbers = useMemo(
+    () => numbers.filter((number) => number.status === "ACTIVE"),
+    [numbers],
+  );
+  const smsMoNumbers = useMemo(
+    () => activeNumbers.filter(
+      (number) => number.capabilities.sms_mo && number.verified_at !== null,
+    ),
+    [activeNumbers],
+  );
+  const selectedClip = useMemo(
+    () => allowedClips.find((clip) => clip.id === selectedClipId) ?? null,
+    [allowedClips, selectedClipId],
+  );
+
+  selectedRemoteRef.current = selectedRemote;
+
+  const loadAll = useCallback(async (silent = false): Promise<void> => {
+    if (!apiKey) {
+      setLoadState("Idle");
+      setThreads([]);
+      setMessages([]);
+      setNumbers([]);
+      setCdrs([]);
       return;
     }
-    setState("Loading");
-    try{
-      setMessage(JSON.stringify(await api.getMessage(lastId),null,2));
-      setState("Success");
-    }catch(error){
-      setMessage(error instanceof Error?error.message:"Nieznany błąd");
-      setState("Error");
+
+    if (!silent) {
+      setLoadState("Loading");
+    }
+
+    const results = await Promise.allSettled([
+      api.listThreads(),
+      api.listNumbers(),
+      api.listCdrs(),
+    ]);
+
+    const errors: string[] = [];
+
+    if (results[0].status === "fulfilled") {
+      setThreads(results[0].value);
+    } else {
+      errors.push("Wątki: " + getErrorMessage(results[0].reason));
+    }
+
+    if (results[1].status === "fulfilled") {
+      setNumbers(results[1].value);
+    } else {
+      errors.push("Pula numerów: " + getErrorMessage(results[1].reason));
+    }
+
+    if (results[2].status === "fulfilled") {
+      setCdrs(results[2].value);
+    } else {
+      errors.push("CDR: " + getErrorMessage(results[2].reason));
+    }
+
+    setLoadState(
+      errors.length === 3 ? "Error" : errors.length > 0 ? "Success" : "Success",
+    );
+
+    if (errors.length > 0) {
+      setNotice(errors.join(" | "));
+    } else if (!silent) {
+      setNotice("");
+    }
+  }, [api, apiKey]);
+
+  const loadThreadMessages = useCallback(async (
+    remote: string,
+    silent = false,
+  ): Promise<void> => {
+    const normalized = normalizeRecipientForThread(remote);
+    setSelectedRemote(normalized);
+    selectedRemoteRef.current = normalized;
+
+    if (!apiKey || !normalized) {
+      setMessages([]);
+      return;
+    }
+
+    try {
+      const result = await api.getMessages(normalized);
+      setMessages(result);
+    } catch (error) {
+      if (!silent) {
+        setNotice("Nie udało się pobrać wątku: " + getErrorMessage(error));
+      }
+    }
+  }, [api, apiKey]);
+
+  const refreshCurrentData = useCallback(async (): Promise<void> => {
+    await loadAll(true);
+    const currentRemote = selectedRemoteRef.current;
+    if (currentRemote) {
+      await loadThreadMessages(currentRemote, true);
+    }
+  }, [loadAll, loadThreadMessages]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (!apiKey) {
+      setWebSocketState("OFFLINE");
+      return;
+    }
+
+    let disposed = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryAttempt = 0;
+
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== null) {
+        return;
+      }
+
+      setWebSocketState("RETRYING");
+      const delay = Math.min(30_000, 1_000 * (2 ** Math.min(retryAttempt, 5)));
+      retryAttempt += 1;
+      reconnectTimer = globalThis.setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, delay);
+    };
+
+    const handleMessage = (raw: unknown) => {
+      if (typeof raw !== "string") {
+        return;
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw) as unknown;
+      } catch {
+        setNotice("Otrzymano niepoprawne zdarzenie WebSocket.");
+        return;
+      }
+
+      if (!isRecord(parsed) || typeof parsed.type !== "string") {
+        return;
+      }
+
+      const event = parsed as GatewaySocketEvent;
+      switch (event.type) {
+        case "sms.dlr":
+        case "sms.status":
+        case "sms.received":
+        case "sms.mt":
+        case "sms.mo":
+        case "number.quarantined":
+        case "call.started":
+        case "call.status":
+          void refreshCurrentData();
+          if (event.type === "number.quarantined") {
+            const number = typeof event.e164 === "string" ? event.e164 : "numer";
+            const health = typeof event.dlr_health_pct === "number"
+              ? event.dlr_health_pct.toFixed(1) + "%"
+              : "—";
+            setNotice("ALARM DLR: " + number + " przeniesiony do kwarantanny (" + health + ").");
+          }
+          break;
+        case "call.incoming": {
+          const caller = typeof event.caller_e164 === "string"
+            ? event.caller_e164
+            : "Nieznany numer";
+          const did = typeof event.did_e164 === "string" ? event.did_e164 : "—";
+          setIncomingCaller(caller);
+          setNotice("Połączenie przychodzące z " + caller + " na numer " + did + ".");
+          if (caller !== "Nieznany numer") {
+            void loadThreadMessages(caller, true);
+          }
+          void refreshCurrentData();
+          break;
+        }
+        default:
+          break;
+      }
+    };
+
+    const connect = () => {
+      if (disposed) {
+        return;
+      }
+
+      setWebSocketState("CONNECTING");
+      try {
+        const nextSocket = api.createWebSocket();
+        socket = nextSocket;
+
+        nextSocket.onopen = () => {
+          if (disposed || socket !== nextSocket) {
+            nextSocket.close();
+            return;
+          }
+          retryAttempt = 0;
+          setWebSocketState("CONNECTED");
+        };
+
+        nextSocket.onmessage = (event) => {
+          if (!disposed && socket === nextSocket) {
+            handleMessage(event.data);
+          }
+        };
+
+        nextSocket.onerror = () => {
+          if (socket === nextSocket) {
+            nextSocket.close();
+          }
+        };
+
+        nextSocket.onclose = () => {
+          if (socket === nextSocket) {
+            socket = null;
+          }
+          scheduleReconnect();
+        };
+      } catch (error) {
+        setNotice("WebSocket: " + getErrorMessage(error));
+        scheduleReconnect();
+      }
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer !== null) {
+        globalThis.clearTimeout(reconnectTimer);
+      }
+      const currentSocket = socket;
+      socket = null;
+      if (currentSocket && currentSocket.readyState < WebSocket.CLOSING) {
+        currentSocket.close(1000, "API key changed or component unmounted");
+      }
+      setWebSocketState("OFFLINE");
+    };
+  }, [api, apiKey, loadThreadMessages, refreshCurrentData]);
+
+  useEffect(() => {
+    return () => {
+      const phone = phoneRef.current;
+      phoneRef.current = null;
+      if (phone) {
+        void phone.disconnect().catch(() => undefined);
+      }
+    };
+  }, [api]);
+
+  function handleStoreApiKey(value: string): void {
+    setApiKey(value);
+    persistApiKey(value);
+    setNotice("");
+  }
+
+  async function handleSendSms(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!apiKey) {
+      setNotice("Najpierw wprowadź klucz API operatora.");
+      return;
+    }
+    if (smsBody.trim().length === 0) {
+      setNotice("Treść SMS nie może być pusta.");
+      return;
+    }
+    if (smsBody.length > MAX_SMS_LENGTH) {
+      setNotice("SMS przekracza limit 1530 jednostek UTF-16.");
+      return;
+    }
+    if (strategy === "pinned_number_id" && !pinnedNumberId) {
+      setNotice("Wybierz konkretny numer nadawczy.");
+      return;
+    }
+
+    setLoadState("Loading");
+    setNotice("");
+    try {
+      const response = await api.sendSms(toInput, smsBody, smsPurpose, {
+        poolStrategy: strategy,
+        pinnedNumberId: strategy === "pinned_number_id" ? pinnedNumberId : null,
+        stripDiacritics: stripPolish,
+      });
+
+      const recipient = normalizeRecipientForThread(toInput);
+      setSmsBody("");
+      setNotice(
+        "SMS przyjęty do kolejki: " + response.message_id +
+        " · " + response.encoding +
+        " · " + response.parts_count + " segment(y). Status: " + response.status,
+      );
+      setLoadState("Success");
+      await loadAll(true);
+      await loadThreadMessages(recipient, true);
+    } catch (error) {
+      setLoadState("Error");
+      setNotice("Błąd wysyłki SMS: " + getErrorMessage(error));
     }
   }
 
-  function storeKey(value:string){
-    setApiKey(value);
-    sessionStorage.setItem("gateway_api_key",value);
+  async function handleSimulateMo(): Promise<void> {
+    if (!selectedRemote) {
+      setNotice("Najpierw wybierz wątek SMS.");
+      return;
+    }
+
+    const selectedThread = threads.find((thread) => thread.remote_e164 === selectedRemote);
+    const sticky = selectedThread?.sticky_number
+      ? smsMoNumbers.find((number) => number.e164_number === selectedThread.sticky_number)
+      : undefined;
+    const poolNumber = sticky ?? smsMoNumbers[0];
+
+    if (!poolNumber) {
+      setNotice("Brak aktywnego, zweryfikowanego numeru z capability SMS-MO.");
+      return;
+    }
+
+    const reply = window.prompt(
+      "Symuluj odpowiedź SMS od " + selectedRemote + " na numer " + poolNumber.e164_number + ":",
+      "Tak, potwierdzam.",
+    );
+    if (reply === null || !reply.trim()) {
+      return;
+    }
+
+    try {
+      await api.simulateMo(selectedRemote, poolNumber.e164_number, reply.trim());
+      await loadThreadMessages(selectedRemote, true);
+      await loadAll(true);
+      setNotice("Wiadomość MO została zapisana. Symulacja jest dostępna tylko w trybie Jasmin simulator.");
+    } catch (error) {
+      setNotice("Nie udało się zasymulować MO: " + getErrorMessage(error));
+    }
   }
 
-  return <main className="shell">
-    <header className="header">
-      <div>
-        <div className="eyebrow">PL TELCO GATEWAY</div>
-        <h1>Centrum komunikacji</h1>
-        <p>SMS 2-way · DLR · Sticky Sender · Voice/WebRTC</p>
-      </div>
-      <span className="pill">{state}</span>
-    </header>
-    <section className="panel auth">
-      <label htmlFor="apiKey">Klucz API operatora</label>
-      <input id="apiKey" type="password" value={apiKey} onChange={event=>storeKey(event.target.value)}
-        autoComplete="off" placeholder="Wprowadź klucz API"/>
-      <small>Klucz jest przechowywany tylko w sessionStorage bieżącej karty.</small>
-    </section>
-    <section className="grid">
-      <form className="panel" onSubmit={send}>
-        <h2>Nowa wiadomość SMS</h2>
-        <label htmlFor="to">Odbiorca (+48)</label>
-        <input id="to" inputMode="tel" value={to} onChange={event=>setTo(event.target.value)}
-          placeholder="+48500100200" required/>
-        <label htmlFor="purpose">Rodzaj wiadomości</label>
-        <select id="purpose" value={purpose}
-          onChange={event=>setPurpose(event.target.value as "SERVICE"|"MARKETING")}>
-          <option value="SERVICE">Usługowa</option>
-          <option value="MARKETING">Marketingowa — wymaga aktywnej zgody</option>
-        </select>
-        <label htmlFor="body">Treść</label>
-        <textarea id="body" value={body} onChange={event=>setBody(event.target.value)} maxLength={3060} rows={6} required/>
-        <div className="meta">{body.length} znaków · limit 3060 · kodowanie i segmenty wylicza backend</div>
-        <button type="submit" disabled={state==="Loading"||!apiKey}>Wyślij SMS</button>
-      </form>
-      <section className="panel">
-        <h2>Status i DLR</h2>
-        <p className="muted">Ostatnia wiadomość</p>
-        <code>{lastId||"Brak"}</code>
-        <button className="secondary" type="button" onClick={inspect} disabled={!apiKey||!lastId||state==="Loading"}>
-          Pobierz status
-        </button>
-        <pre className="output">{message||"Wynik operacji pojawi się tutaj."}</pre>
+  async function handleRotateThread(thread: ThreadSummary): Promise<void> {
+    if (!thread.sticky_number_id) {
+      setNotice("Ten wątek nie ma przypisanego numeru Sticky Sender.");
+      return;
+    }
+
+    try {
+      await api.rotateNumber(thread.sticky_number_id, thread.remote_e164, false);
+      await loadAll(true);
+      await loadThreadMessages(thread.remote_e164, true);
+      setNotice("Zmieniono numer nadawczy dla wątku " + thread.remote_e164 + ".");
+    } catch (error) {
+      setNotice("Nie udało się wymienić numeru: " + getErrorMessage(error));
+    }
+  }
+
+  async function handleAddNumber(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    const dailyCap = Number(newDailyCap);
+    if (!Number.isSafeInteger(dailyCap) || dailyCap < 10 || dailyCap > 500_000) {
+      setNotice("Dzienny limit musi wynosić od 10 do 500 000.");
+      return;
+    }
+
+    setPoolActionId("add");
+    try {
+      await api.addNumber({
+        e164_number: newE164,
+        carrier_id: newCarrier,
+        daily_sms_cap: dailyCap,
+        capabilities: {
+          sms_mt: false,
+          sms_mo: false,
+          voice_out: false,
+          voice_in: false,
+        },
+      });
+      setNewE164("");
+      await loadAll(true);
+      setNotice("Numer dodany do puli w statusie QUARANTINE. Własność i możliwości operatora muszą zostać zweryfikowane przed aktywacją.");
+    } catch (error) {
+      setNotice("Nie udało się dodać numeru: " + getErrorMessage(error));
+    } finally {
+      setPoolActionId(null);
+    }
+  }
+
+  async function handleActivateNumber(number: PoolNumber): Promise<void> {
+    if (!number.verified_at) {
+      setNotice("Nie można aktywować numeru przed potwierdzeniem własności operatora.");
+      return;
+    }
+
+    setPoolActionId(number.id);
+    try {
+      await api.setNumberStatus(number.id, "ACTIVE");
+      await loadAll(true);
+      setNotice("Numer " + number.e164_number + " został aktywowany.");
+    } catch (error) {
+      setNotice("Nie udało się aktywować numeru: " + getErrorMessage(error));
+    } finally {
+      setPoolActionId(null);
+    }
+  }
+
+  async function handleQuarantineNumber(number: PoolNumber): Promise<void> {
+    setPoolActionId(number.id);
+    try {
+      await api.rotateNumber(number.id, undefined, true);
+      await loadAll(true);
+      setNotice("Zlecono kwarantannę numeru " + number.e164_number + " i rotację jego tras.");
+    } catch (error) {
+      setNotice("Nie udało się wykonać rotacji numeru: " + getErrorMessage(error));
+    } finally {
+      setPoolActionId(null);
+    }
+  }
+
+  async function handleRegisterSoftphone(): Promise<void> {
+    if (!apiKey) {
+      setNotice("Najpierw wprowadź klucz API operatora.");
+      return;
+    }
+    if (!audioRef.current) {
+      setNotice("Nie znaleziono elementu audio dla WebRTC.");
+      return;
+    }
+
+    setPhoneActionState("Loading");
+    setNotice("Pobieranie krótkotrwałych poświadczeń SIP/TURN…");
+
+    try {
+      const token = await api.getWebRtcToken("agent1001");
+      setAllowedClips(token.allowed_clips);
+      setSelectedClipId((current) =>
+        token.allowed_clips.some((clip) => clip.id === current)
+          ? current
+          : token.allowed_clips[0]?.id ?? "",
+      );
+
+      const oldPhone = phoneRef.current;
+      if (oldPhone) {
+        await oldPhone.disconnect().catch(() => undefined);
+      }
+
+      const phone = new WebRtcPhone(
+        audioRef.current,
+        {
+          onStateChange: (state, info) => {
+            setPhoneState(state);
+            if (state === "OFFLINE" || state === "REGISTERED") {
+              setIsMuted(false);
+            }
+            if (info) {
+              setNotice(info);
+            }
+            if (state === "REGISTERED" || state === "OFFLINE") {
+              void loadAll(true);
+            }
+          },
+          onIncomingCall: (caller) => {
+            setIncomingCaller(caller);
+            setTab("voice");
+            setNotice("Połączenie przychodzące od " + caller + ". Odbierz je w panelu Voice.");
+          },
+        },
+        api,
+      );
+
+      phoneRef.current = phone;
+      await phone.connect(token);
+      setPhoneActionState("Success");
+      setNotice(
+        token.allowed_clips.length > 0
+          ? "Softphone zarejestrowany. Dostępne zweryfikowane numery CLI: " + token.allowed_clips.length + "."
+          : "Softphone zarejestrowany, ale backend nie zwrócił aktywnych i zweryfikowanych numerów Voice.",
+      );
+    } catch (error) {
+      const currentPhone = phoneRef.current;
+      phoneRef.current = null;
+      if (currentPhone) {
+        await currentPhone.disconnect().catch(() => undefined);
+      }
+      setPhoneState("OFFLINE");
+      setPhoneActionState("Error");
+      setNotice("Nie udało się zarejestrować softphone: " + getErrorMessage(error));
+    }
+  }
+
+  async function handleCall(): Promise<void> {
+    const phone = phoneRef.current;
+    if (!phone || phoneState !== "REGISTERED") {
+      setNotice("Najpierw zarejestruj softphone przez SIP WebSocket.");
+      return;
+    }
+    if (!selectedClip) {
+      setNotice("Brak aktywnego, zweryfikowanego numeru CLI zwróconego przez backend.");
+      return;
+    }
+
+    setPhoneActionState("Loading");
+    try {
+      const result = await phone.call(callTarget, selectedClip.e164_number);
+      setNotice(
+        "FreeSWITCH przyjął click-to-call " + result.from + " → " + result.to +
+        ". UUID: " + result.call_uuid + ". Oczekiwanie na INVITE agenta.",
+      );
+      setPhoneActionState("Success");
+      await loadAll(true);
+    } catch (error) {
+      setPhoneActionState("Error");
+      setNotice("Błąd inicjacji połączenia: " + getErrorMessage(error));
+    }
+  }
+
+  async function handleAnswer(): Promise<void> {
+    const phone = phoneRef.current;
+    if (!phone) {
+      setNotice("Softphone nie jest zarejestrowany.");
+      return;
+    }
+
+    setPhoneActionState("Loading");
+    try {
+      await phone.answer();
+      setPhoneActionState("Success");
+      setIncomingCaller("");
+    } catch (error) {
+      setPhoneActionState("Error");
+      setNotice("Nie udało się odebrać połączenia: " + getErrorMessage(error));
+    }
+  }
+
+  async function handleHangup(): Promise<void> {
+    const phone = phoneRef.current;
+    if (!phone) {
+      return;
+    }
+
+    try {
+      await phone.hangup();
+      setIncomingCaller("");
+      setIsMuted(false);
+      setNotice("Sesja SIP została zakończona.");
+      await loadAll(true);
+    } catch (error) {
+      setNotice("Nie udało się rozłączyć: " + getErrorMessage(error));
+    }
+  }
+
+  async function handleUnregister(): Promise<void> {
+    const phone = phoneRef.current;
+    if (!phone) {
+      setPhoneState("OFFLINE");
+      return;
+    }
+
+    if (phoneState === "CALLING") {
+      const confirmed = window.confirm(
+        "Wynik originate może być nierozstrzygnięty. FreeSWITCH mógł już przyjąć połączenie. " +
+        "Sprawdź CDR przed kontynuacją. Czy mimo to wyrejestrować lokalny softphone?",
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+
+    try {
+      await phone.disconnect();
+      phoneRef.current = null;
+      setPhoneState("OFFLINE");
+      setIncomingCaller("");
+      setIsMuted(false);
+      setNotice("Softphone wyrejestrowany. Po niejednoznacznym originate sprawdź CDR przed kolejnym połączeniem.");
+    } catch (error) {
+      setNotice("Błąd wyrejestrowania softphone: " + getErrorMessage(error));
+    }
+  }
+
+  function handleDtmf(key: string): void {
+    if (phoneState === "IN_CALL") {
+      try {
+        const sent = phoneRef.current?.sendDtmf(key) ?? false;
+        if (!sent) {
+          setNotice("Nie udało się wysłać DTMF przez bieżącą sesję.");
+        }
+      } catch (error) {
+        setNotice(getErrorMessage(error));
+      }
+      return;
+    }
+
+    if (phoneState === "OFFLINE" || phoneState === "REGISTERED") {
+      setCallTarget((current) => (current + key).slice(0, 16));
+    }
+  }
+
+  function handleToggleMute(): void {
+    try {
+      const muted = phoneRef.current?.toggleMute() ?? false;
+      setIsMuted(muted);
+    } catch (error) {
+      setNotice(getErrorMessage(error));
+    }
+  }
+
+  const canSendSms = apiKey.length > 0 && loadState !== "Loading";
+  const canCall = phoneState === "REGISTERED" && selectedClip !== null && callTarget.trim().length > 0;
+  const hasPendingCall = phoneState === "CALLING";
+  const isPhoneBusy = phoneState === "CALLING" || phoneState === "RINGING" || phoneState === "IN_CALL";
+
+  return (
+    <main className="layout">
+      <audio ref={audioRef} autoPlay aria-label="Dźwięk połączenia" />
+      <header className="topbar">
+        <div>
+          <strong>PL Telco Gateway</strong>{" "}
+          <span style={{ color: "var(--muted)", fontSize: 12 }}>
+            SMS 2-Way · DLR · Pula +48 · WebRTC/SIP
+          </span>
+          <div className="meta">{describeWebSocketState(webSocketState)}</div>
+        </div>
+        <nav className="tabs" aria-label="Sekcje aplikacji">
+          <button type="button" className={tab === "sms" ? "primary" : ""} onClick={() => setTab("sms")}>
+            Skrzynka SMS 2-Way
+          </button>
+          <button type="button" className={tab === "pool" ? "primary" : ""} onClick={() => setTab("pool")}>
+            Pula numerów ({numbers.length})
+          </button>
+          <button type="button" className={tab === "voice" ? "primary" : ""} onClick={() => setTab("voice")}>
+            Softphone &amp; CDR ({phoneState})
+          </button>
+        </nav>
+      </header>
+
+      <section className="panel auth" aria-label="Uwierzytelnianie API">
+        <label htmlFor="apiKey">Klucz API operatora</label>
+        <div className="row">
+          <input
+            id="apiKey"
+            type="password"
+            value={apiKey}
+            onChange={(event) => handleStoreApiKey(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Wprowadź klucz API"
+          />
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void loadAll()}
+            disabled={!apiKey || loadState === "Loading"}
+          >
+            Odśwież
+          </button>
+        </div>
+        <small>Klucz jest przechowywany wyłącznie w sessionStorage bieżącej karty. Nie umieszczaj go w VITE_* ani w obrazie Docker.</small>
       </section>
-    </section>
-    <section className="panel notice">
-      <h2>Stan integracji</h2>
-      <p>Domyślnie działa symulator lokalny — bez rzeczywistej terminacji operatora.</p>
-      <p className="muted">Produkcja wymaga zweryfikowanych numerów +48, konta SMPP/SIP, certyfikatów TLS oraz testów sieci MNO.</p>
-    </section>
-    <footer>PL Telco Gateway · API v0.1.0 · Stan UI: {state}</footer>
-  </main>;
+
+      {notice && (
+        <div
+          className="card"
+          role="status"
+          aria-live="polite"
+          style={{ marginBottom: 14, borderColor: "#93c5fd", background: "#eff6ff", fontSize: 13 }}
+        >
+          {notice}
+          <button type="button" className="secondary" style={{ float: "right", marginTop: 0 }} onClick={() => setNotice("")}>
+            Zamknij
+          </button>
+        </div>
+      )}
+
+      {!apiKey && (
+        <section className="card notice">
+          <h2>Wymagane uwierzytelnienie</h2>
+          <p>Wprowadź klucz API operatora, aby pobierać wątki, numery, CDR i używać WebSocket.</p>
+        </section>
+      )}
+
+      {tab === "sms" && (
+        <section className="grid-2">
+          <aside className="card">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h3 style={{ marginTop: 0 }}>Konwersacje (Sticky Sender)</h3>
+              <span className="badge badge-ENROUTE">{threads.length}</span>
+            </div>
+            {threads.length === 0 && (
+              <p style={{ color: "var(--muted)", fontSize: 13 }}>
+                {apiKey ? "Brak wątków. Wyślij pierwszy SMS." : "Po uwierzytelnieniu pojawią się tutaj wątki."}
+              </p>
+            )}
+            {threads.map((thread) => (
+              <button
+                type="button"
+                key={thread.remote_e164}
+                className={"thread-item" + (selectedRemote === thread.remote_e164 ? " selected" : "")}
+                style={{ width: "100%", textAlign: "left", background: "transparent", border: 0 }}
+                onClick={() => void loadThreadMessages(thread.remote_e164)}
+              >
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <strong>{thread.remote_e164}</strong>
+                  <span className={"badge badge-" + thread.last_status}>{thread.last_status}</span>
+                </div>
+                <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                  Nasz numer: {thread.sticky_number ?? "brak przypisania"}
+                </div>
+                <div style={{ fontSize: 12, marginTop: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {thread.last_direction === "MO" ? "← " : "→ "}
+                  {thread.last_body}
+                </div>
+                <div className="meta">{formatDate(thread.last_at)}</div>
+              </button>
+            ))}
+          </aside>
+
+          <section className="card">
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 10, flexWrap: "wrap" }}>
+              <h3 style={{ margin: 0 }}>Wątek: {selectedRemote || "Nowa wiadomość"}</h3>
+              {selectedRemote && (
+                <div className="row" style={{ flexWrap: "wrap" }}>
+                  <button type="button" onClick={() => void handleSimulateMo()} disabled={!apiKey || smsMoNumbers.length === 0}>
+                    Symuluj MO
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!threads.find((thread) => thread.remote_e164 === selectedRemote)?.sticky_number_id}
+                    onClick={() => {
+                      const thread = threads.find((item) => item.remote_e164 === selectedRemote);
+                      if (thread) {
+                        void handleRotateThread(thread);
+                      }
+                    }}
+                  >
+                    Wymień numer
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="msg-list" aria-live="polite">
+              {messages.length === 0 && (
+                <p className="muted" style={{ fontSize: 13 }}>
+                  {selectedRemote ? "Brak wiadomości w tym wątku." : "Wybierz rozmowę lub rozpocznij nową."}
+                </p>
+              )}
+              {messages.map((message) => (
+                <article key={message.id} className={"msg " + message.direction}>
+                  <div>{message.body}</div>
+                  <div className="msg-meta">
+                    <span>{message.direction === "MT" ? "Z: " : "Na: "}{message.pool_number}</span>
+                    <span>{message.encoding} ({message.parts_count} seg.)</span>
+                    <span className={"badge badge-" + message.agg_status}>{message.agg_status}</span>
+                    <span>{formatDate(message.created_at)}</span>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            <form onSubmit={handleSendSms} style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+              <label htmlFor="smsTo">Odbiorca (+48)</label>
+              <div className="row" style={{ alignItems: "stretch", flexWrap: "wrap" }}>
+                <input
+                  id="smsTo"
+                  inputMode="tel"
+                  value={toInput}
+                  onChange={(event) => setToInput(event.target.value)}
+                  placeholder="+48500100200 lub 9 cyfr"
+                  required
+                />
+                <select
+                  aria-label="Strategia wyboru numeru nadawczego"
+                  value={strategy}
+                  onChange={(event) => setStrategy(event.target.value as typeof strategy)}
+                >
+                  <option value="sticky">Sticky Sender</option>
+                  <option value="round_robin">Round-Robin</option>
+                  <option value="pinned_number_id">Konkretny numer</option>
+                </select>
+                {strategy === "pinned_number_id" && (
+                  <select
+                    aria-label="Numer nadawczy"
+                    value={pinnedNumberId}
+                    onChange={(event) => setPinnedNumberId(event.target.value)}
+                    required
+                  >
+                    <option value="">Wybierz numer…</option>
+                    {activeNumbers.filter((number) => number.capabilities.sms_mt && number.verified_at).map((number) => (
+                      <option key={number.id} value={number.id}>{number.e164_number}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <label htmlFor="smsPurpose">Rodzaj wiadomości</label>
+              <select
+                id="smsPurpose"
+                value={smsPurpose}
+                onChange={(event) => setSmsPurpose(event.target.value as SmsPurpose)}
+              >
+                <option value="SERVICE">Usługowa</option>
+                <option value="MARKETING">Marketingowa — wymaga aktywnej zgody</option>
+              </select>
+
+              <label htmlFor="smsBody">Treść SMS</label>
+              <textarea
+                id="smsBody"
+                rows={4}
+                maxLength={MAX_SMS_LENGTH}
+                value={smsBody}
+                onChange={(event) => setSmsBody(event.target.value)}
+                placeholder="Treść wiadomości (maksymalnie 1530 jednostek UTF-16)"
+                required
+              />
+
+              <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", fontSize: 12, color: "var(--muted)" }}>
+                <label className="row" style={{ width: "auto" }}>
+                  <input
+                    type="checkbox"
+                    style={{ width: "auto" }}
+                    checked={stripPolish}
+                    onChange={(event) => setStripPolish(event.target.checked)}
+                  />
+                  Usuń polskie znaki
+                </label>
+                <span>
+                  Szacunek: {stripPolish ? "po transliteracji" : segmentEstimate.encoding} ·
+                  {segmentEstimate.units} jednostek · {segmentEstimate.parts} segment(y)
+                </span>
+                <button type="submit" className="primary" disabled={!canSendSms || !smsBody.trim()}>
+                  {loadState === "Loading" ? "Wysyłanie…" : "Wyślij SMS"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </section>
+      )}
+
+      {tab === "pool" && (
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>Pula numerów (+48)</h3>
+          <p className="muted" style={{ fontSize: 13 }}>
+            Nowe numery są dodawane w QUARANTINE i bez aktywnych capabilities. Aktywacja wymaga niezależnego potwierdzenia własności operatora.
+          </p>
+          <form onSubmit={handleAddNumber} className="row" style={{ marginBottom: 14, maxWidth: 850, flexWrap: "wrap" }}>
+            <input
+              value={newE164}
+              onChange={(event) => setNewE164(event.target.value)}
+              placeholder="+48500100200"
+              aria-label="Nowy numer E.164"
+              required
+            />
+            <input
+              value={newCarrier}
+              onChange={(event) => setNewCarrier(event.target.value)}
+              placeholder="carrier_id"
+              aria-label="Identyfikator operatora"
+              required
+            />
+            <input
+              type="number"
+              min={10}
+              max={500000}
+              value={newDailyCap}
+              onChange={(event) => setNewDailyCap(event.target.value)}
+              aria-label="Dzienny limit SMS"
+              required
+            />
+            <button type="submit" className="primary" disabled={!apiKey || poolActionId === "add"}>
+              {poolActionId === "add" ? "Dodawanie…" : "Dodaj numer"}
+            </button>
+          </form>
+
+          <div style={{ overflowX: "auto" }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Numer E.164</th>
+                  <th>Operator / konektory</th>
+                  <th>Status</th>
+                  <th>Własność</th>
+                  <th>Capabilities</th>
+                  <th>Zdrowie DLR</th>
+                  <th>Limit dzienny</th>
+                  <th>Akcje</th>
+                </tr>
+              </thead>
+              <tbody>
+                {numbers.map((number) => {
+                  const verified = number.verified_at !== null;
+                  return (
+                    <tr key={number.id}>
+                      <td><strong>{number.e164_number}</strong></td>
+                      <td>
+                        {number.carrier_id}
+                        <div className="meta">SMPP: {number.smpp_cid ?? "—"} · SIP: {number.sip_trunk_id ?? "—"}</div>
+                      </td>
+                      <td><span className={"badge badge-" + number.status}>{number.status}</span></td>
+                      <td>
+                        {verified ? "Zweryfikowany" : "Niezweryfikowany"}
+                        <div className="meta">{formatDate(number.verified_at)}</div>
+                      </td>
+                      <td>
+                        SMS-MT: {number.capabilities.sms_mt ? "tak" : "nie"}<br />
+                        SMS-MO: {number.capabilities.sms_mo ? "tak" : "nie"}<br />
+                        Voice-out: {number.capabilities.voice_out ? "tak" : "nie"}<br />
+                        Voice-in: {number.capabilities.voice_in ? "tak" : "nie"}
+                      </td>
+                      <td>{number.dlr_health_pct.toFixed(1)}%</td>
+                      <td>{number.daily_sms_sent} / {number.daily_sms_cap}</td>
+                      <td>
+                        {number.status === "ACTIVE" ? (
+                          <button
+                            type="button"
+                            className="danger"
+                            disabled={poolActionId === number.id}
+                            onClick={() => void handleQuarantineNumber(number)}
+                          >
+                            Kwarantanna + rotacja
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!verified || poolActionId === number.id}
+                            title={!verified ? "Aktywacja wymaga potwierdzenia własności operatora." : "Aktywuj zweryfikowany numer"}
+                            onClick={() => void handleActivateNumber(number)}
+                          >
+                            Aktywuj
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {numbers.length === 0 && (
+                  <tr><td colSpan={8} className="muted">Brak numerów w puli.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {tab === "voice" && (
+        <section className="grid-2">
+          <div className="card">
+            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+              <h3 style={{ marginTop: 0 }}>WebRTC Softphone (SIP.js)</h3>
+              <span className={"badge badge-" + (phoneState === "IN_CALL" ? "ACTIVE" : phoneState === "OFFLINE" ? "DISABLED" : "ENROUTE")}>
+                {phoneState}
+              </span>
+            </div>
+            <div className="row" style={{ marginBottom: 10, flexWrap: "wrap" }}>
+              {phoneState === "OFFLINE" ? (
+                <button type="button" className="primary" onClick={() => void handleRegisterSoftphone()} disabled={!apiKey || phoneActionState === "Loading"}>
+                  {phoneActionState === "Loading" ? "Łączenie…" : "Zarejestruj softphone"}
+                </button>
+              ) : (
+                <button type="button" className="danger" onClick={() => void handleUnregister()}>
+                  Wyrejestruj
+                </button>
+              )}
+              <small>{phoneState === "CALLING" ? "Oczekiwanie na INVITE agenta z FreeSWITCH." : describeWebSocketState(webSocketState)}</small>
+            </div>
+
+            <label htmlFor="voiceClip">Zweryfikowany CLI (z tokenu backendu)</label>
+            <select
+              id="voiceClip"
+              value={selectedClipId}
+              onChange={(event) => setSelectedClipId(event.target.value)}
+              disabled={phoneState !== "REGISTERED"}
+            >
+              <option value="">Wybierz zweryfikowany numer…</option>
+              {allowedClips.map((clip) => (
+                <option key={clip.id} value={clip.id}>{clip.e164_number}</option>
+              ))}
+            </select>
+            {allowedClips.length === 0 && (
+              <p className="muted" style={{ fontSize: 12 }}>
+                Backend nie zwrócił aktywnych, zweryfikowanych numerów z capability Voice-out.
+              </p>
+            )}
+
+            <label htmlFor="callTarget">Numer docelowy (+48)</label>
+            <input
+              id="callTarget"
+              inputMode="tel"
+              value={callTarget}
+              onChange={(event) => setCallTarget(event.target.value)}
+              placeholder="+48600100200"
+              disabled={isPhoneBusy}
+            />
+
+            <div className="dialpad">
+              {["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"].map((key) => (
+                <button type="button" key={key} onClick={() => handleDtmf(key)}>
+                  {key}
+                </button>
+              ))}
+            </div>
+
+            <div className="row" style={{ marginTop: 10, flexWrap: "wrap" }}>
+              <button type="button" className="primary" onClick={() => void handleCall()} disabled={!canCall}>
+                Zadzwoń przez Click-to-Call
+              </button>
+              {phoneState === "RINGING" && (
+                <>
+                  <button type="button" className="primary" onClick={() => void handleAnswer()}>
+                    Odbierz {incomingCaller ? "(" + incomingCaller + ")" : ""}
+                  </button>
+                  <button type="button" className="danger" onClick={() => void handleHangup()}>
+                    Odrzuć
+                  </button>
+                </>
+              )}
+              {phoneState === "IN_CALL" && (
+                <>
+                  <button type="button" onClick={handleToggleMute}>
+                    {isMuted ? "Odcisz mikrofon" : "Wycisz mikrofon"}
+                  </button>
+                  <button type="button" className="danger" onClick={() => void handleHangup()}>
+                    Rozłącz rozmowę
+                  </button>
+                </>
+              )}
+            </div>
+            {hasPendingCall && (
+              <p className="muted" role="status" style={{ fontSize: 12 }}>
+                Wynik inicjacji może być niejednoznaczny. Nie ponawiaj połączenia przed sprawdzeniem CDR.
+              </p>
+            )}
+            <p className="meta">
+              Nagrywanie rozmów jest wyłączone. Połączenia wychodzące są inicjowane przez backend; przeglądarka nie ustawia samodzielnie CLI.
+            </p>
+          </div>
+
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Rejestr połączeń (CDR)</h3>
+            <div style={{ overflowX: "auto" }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Kierunek</th>
+                    <th>CLIP</th>
+                    <th>Odbiorca</th>
+                    <th>Stan</th>
+                    <th>Czas (s)</th>
+                    <th>Podstawa</th>
+                    <th>Data</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cdrs.map((cdr) => (
+                    <tr key={cdr.call_uuid}>
+                      <td>{cdr.direction}</td>
+                      <td><strong>{cdr.caller_e164}</strong></td>
+                      <td>{cdr.callee_e164}</td>
+                      <td>
+                        <span className={"badge badge-" + cdr.origination_status}>{cdr.origination_status}</span>
+                        {cdr.sip_hangup_code !== null && <div className="meta">SIP {cdr.sip_hangup_code}</div>}
+                      </td>
+                      <td>{formatBillsec(cdr.billsec)}</td>
+                      <td>{cdr.consent_basis ?? "—"}</td>
+                      <td>{formatDate(cdr.started_at)}</td>
+                    </tr>
+                  ))}
+                  {cdrs.length === 0 && (
+                    <tr><td colSpan={7} className="muted">Brak wpisów CDR.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <button type="button" className="secondary" onClick={() => void loadAll()} disabled={!apiKey || loadState === "Loading"}>
+              Odśwież CDR
+            </button>
+          </div>
+        </section>
+      )}
+
+      <footer>
+        PL Telco Gateway · UI {loadState} · {describeWebSocketState(webSocketState)}
+      </footer>
+    </main>
+  );
 }
