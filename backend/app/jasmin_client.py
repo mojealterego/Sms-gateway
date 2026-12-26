@@ -12,8 +12,8 @@ from .config import reveal_secret, settings
 from .sms_utils import map_jasmin_dlr_status
 
 
-SUCCESS_RE = re.compile(r'^Success\\s+"([A-Za-z0-9._:-]{1,128})"$', re.IGNORECASE)
-ERROR_RE = re.compile(r'^Error\\s+"([^"\\r\\n]{1,512})"$', re.IGNORECASE)
+SUCCESS_RE = re.compile(r'^Success\s+"([A-Za-z0-9._:-]{1,128})"$', re.IGNORECASE)
+ERROR_RE = re.compile(r'^Error\s+"([^"\r\n]{1,512})"$', re.IGNORECASE)
 MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 
@@ -32,7 +32,7 @@ class JasminClient:
         self.timeout = timeout or httpx.Timeout(12.0, connect=3.0)
 
     @staticmethod
-    def _validate_submission(
+        if not re.fullmatch(r"\+?[1-9][0-9]{7,14}", to):
         to: str,
         source: str,
         content: str,
