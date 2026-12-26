@@ -121,6 +121,7 @@ async def _candidate(
     exclude_id: UUID | str | None = None,
     pinned_id: UUID | str | None = None,
     minimum_health: float = 80.0,
+    skip_locked: bool = True,
 ) -> dict[str, Any] | None:
     if pinned_id is not None:
         statement = text(
@@ -138,6 +139,7 @@ async def _candidate(
             "pinned_id": str(pinned_id),
         }
     else:
+        lock_clause = "FOR UPDATE OF n SKIP LOCKED" if skip_locked else "FOR UPDATE OF n"
         statement = text(
             _ELIGIBLE_SMS_SELECT
             + """
@@ -148,8 +150,8 @@ async def _candidate(
                        n.created_at ASC,
                        n.id ASC
               LIMIT 1
-              FOR UPDATE OF n SKIP LOCKED
             """
+            + lock_clause
         )
         params = {
             "tenant": str(tenant_id),
@@ -246,14 +248,27 @@ async def select_sender(
             )
             return selected
 
+    selected_pinned_id = pinned_id if normalized_strategy is PoolStrategy.pinned_number_id else None
     row = await _candidate(
         session,
         tenant,
         parts_count=parts_count,
         exclude_id=exclude_id,
-        pinned_id=pinned_id if normalized_strategy is PoolStrategy.pinned_number_id else None,
+        pinned_id=selected_pinned_id,
         minimum_health=minimum_health,
     )
+    if row is None and selected_pinned_id is None:
+        # SKIP LOCKED avoids convoying under normal load. Retry with a blocking
+        # row lock before reporting exhaustion, so a temporarily busy last DID
+        # does not cause a spurious 503.
+        row = await _candidate(
+            session,
+            tenant,
+            parts_count=parts_count,
+            exclude_id=exclude_id,
+            minimum_health=minimum_health,
+            skip_locked=False,
+        )
     if row is None:
         raise LookupError("No active verified SMS-capable number with daily capacity")
 
