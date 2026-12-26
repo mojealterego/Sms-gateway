@@ -43,6 +43,7 @@ services:
       rabbitmq: {condition: service_healthy}
     environment:
       REDIS_CLIENT_HOST: redis
+      REDIS_CLIENT_PASSWORD: ${REDIS_PASSWORD}
       AMQP_BROKER_HOST: rabbitmq
       AMQP_BROKER_USERNAME: \${RABBITMQ_USER}
       AMQP_BROKER_PASSWORD: \${RABBITMQ_PASSWORD}

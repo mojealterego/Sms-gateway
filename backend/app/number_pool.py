@@ -16,7 +16,7 @@ async def select_sender(session:AsyncSession,tenant:str,recipient:str,strategy:P
             AND n.capabilities->>'sms_mt'='true'
             AND (SELECT count(*) FROM sms_messages s WHERE s.number_id=n.id
                  AND s.created_at>=date_trunc('day',now()))<n.daily_sms_cap
-          FOR UPDATE OF r
+          FOR UPDATE OF r, n
         """),{"t":tenant,"r":recipient})).mappings().first()
         if sticky:
             await session.execute(text("""
