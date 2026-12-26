@@ -20,3 +20,8 @@ def test_pinned_sender_requires_uuid():
 def test_voice_rejects_unqualified_number_range():
     with pytest.raises(ValidationError):
         VoiceCallRequest(from_number_id="d5d4bf69-584b-4b6a-9552-e56ac25ba15f",to="+48701234567")
+
+
+def test_voice_caller_number_id_must_be_uuid():
+    with pytest.raises(ValidationError):
+        VoiceCallRequest(from_number_id="not-a-uuid",to="+48500100200")

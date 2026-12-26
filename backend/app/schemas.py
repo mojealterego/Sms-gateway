@@ -53,11 +53,11 @@ class ConsentCreate(BaseModel):
         return value
 
 class RotateNumberRequest(BaseModel):
-    new_number_id:str|None=None
+    new_number_id:uuid.UUID|None=None
     quarantine_previous:bool=False
 
 class VoiceCallRequest(BaseModel):
-    from_number_id:str
+    from_number_id:uuid.UUID
     to:str
     consent_basis:str|None=None
 
