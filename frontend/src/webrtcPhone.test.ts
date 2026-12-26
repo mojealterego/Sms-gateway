@@ -458,7 +458,7 @@ describe("WebRtcPhone", () => {
     const { phone } = await registerPhone();
     await phone.call("+48600100200", "+48500100200");
 
-    await expect(phone.hangup()).rejects.toThrow("nie utworzył jeszcze sesji SIP");
+    await expect(phone.hangup()).rejects.toThrow("Wynik originate jest nierozstrzygnięty");
 
     await phone.disconnect();
   });
@@ -478,7 +478,7 @@ describe("WebRtcPhone", () => {
       phone.call("+48600100300", "+48500100200"),
     ).rejects.toThrow("Softphone prowadzi już rozmowę");
     expect(gateway.originateCall).toHaveBeenCalledOnce();
-    await expect(phone.hangup()).rejects.toThrow("nie utworzył jeszcze sesji SIP");
+    await expect(phone.hangup()).rejects.toThrow("Wynik originate jest nierozstrzygnięty");
 
     await phone.disconnect();
   });
@@ -499,7 +499,7 @@ describe("WebRtcPhone", () => {
       "CALLING",
       expect.stringContaining("niejednoznaczny"),
     );
-    await expect(phone.hangup()).rejects.toThrow("nie utworzył jeszcze sesji SIP");
+    await expect(phone.hangup()).rejects.toThrow("Wynik originate jest nierozstrzygnięty");
 
     await phone.disconnect();
   });
