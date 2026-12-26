@@ -513,6 +513,7 @@ export default function App() {
           }
           retryAttempt = 0;
           setWebSocketState("CONNECTED");
+          void refreshCurrentData();
         };
 
         nextSocket.onmessage = (event) => {
