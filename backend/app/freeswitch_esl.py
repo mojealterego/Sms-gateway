@@ -43,6 +43,8 @@ def _validate_extension(value: str) -> None:
 def _validate_trunk_id(value: str) -> None:
     if not isinstance(value, str) or not SAFE_TRUNK_ID.fullmatch(value):
         raise FreeSwitchError("Invalid SIP trunk identifier")
+    if value not in settings.sip_allowed_trunks_list:
+        raise FreeSwitchError("SIP trunk is not enabled for this gateway")
 
 
 def _validate_sip_domain(value: str) -> None:
