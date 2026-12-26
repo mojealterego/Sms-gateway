@@ -11,7 +11,7 @@ GSM7_BASIC = frozenset(
     "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
 )
 # Extension-table characters are encoded as ESC + character (two septets).
-GSM7_EXT = frozenset("\\f^{}\\\\[~]|€")
+GSM7_EXT = frozenset("\f^{}\\[~]|€")
 
 PL_DIACRITICS_MAP = str.maketrans({
     "ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o",
