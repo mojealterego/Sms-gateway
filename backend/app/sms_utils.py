@@ -11,7 +11,7 @@ GSM7_BASIC = frozenset(
     "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
 )
 # Extension-table characters are encoded as ESC + character (two septets).
-GSM7_EXT = frozenset("\f^{}\\[~]|€")
+GSM7_EXT = frozenset("\f^{}\[~]|€")
 
 PL_DIACRITICS_MAP = str.maketrans({
     "ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o",
@@ -21,10 +21,10 @@ PL_DIACRITICS_MAP = str.maketrans({
 })
 
 FORBIDDEN_SHORTENERS_RE = re.compile(
-    r"(?i)(?<![\\w.-])(?:https?://)?(?:"
-    r"bit\\.ly|tinyurl\\.com|tiny\\.url|t\\.co|goo\\.gl|ow\\.ly|"
-    r"cutt\\.ly|rb\\.gy|is\\.gd|buff\\.ly|rebrand\\.ly"
-    r")/[^\\s<>()]+"
+    r"(?i)(?<![\w.-])(?:https?://)?(?:"
+    r"bit\.ly|tinyurl\.com|tiny\.url|t\.co|goo\.gl|ow\.ly|"
+    r"cutt\.ly|rb\.gy|is\.gd|buff\.ly|rebrand\.ly"
+    r")/[^\s<>()]+"
 )
 
 STOP_KEYWORDS = frozenset({
@@ -36,14 +36,14 @@ def normalize_e164_pl(raw_number: str) -> str:
     """Normalize Polish national, 48-prefixed or international numbers to E.164."""
     if not isinstance(raw_number, str):
         raise HTTPException(status_code=422, detail="Numer telefonu musi być tekstem.")
-    cleaned = re.sub(r"[\\s\\-().]", "", raw_number.strip())
+    cleaned = re.sub(r"[\s\-().]", "", raw_number.strip())
     if cleaned.startswith("00"):
         cleaned = "+" + cleaned[2:]
-    elif re.fullmatch(r"\\d{9}", cleaned):
+    elif re.fullmatch(r"\d{9}", cleaned):
         cleaned = "+48" + cleaned
-    elif re.fullmatch(r"48\\d{9}", cleaned):
+    elif re.fullmatch(r"48\d{9}", cleaned):
         cleaned = "+" + cleaned
-    if not re.fullmatch(r"\\+[1-9]\\d{7,14}", cleaned):
+    if not re.fullmatch(r"\+[1-9]\d{7,14}", cleaned):
         raise HTTPException(
             status_code=422,
             detail=f"Niepoprawny format numeru E.164: {raw_number}",
@@ -161,7 +161,7 @@ def map_jasmin_dlr_status(raw_status: str) -> str:
     if status == "EXPIRED":
         return "EXPIRED"
     if status == "DELETED":
-        return "DELETED"
+        return "UNDELIV"
     if (
         status in {"UNDELIV", "UNDELIVERABLE", "REJECTD", "REJECTED"}
         or status.startswith("ESME_R")
