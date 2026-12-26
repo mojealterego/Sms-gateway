@@ -14,6 +14,9 @@ def prepare_inbound_sms(content: str) -> dict[str, Any]:
     """Validate content, compute encoding/parts and detect opt-out commands."""
     if not isinstance(content, str) or not content.strip():
         raise InboundSmsValidationError("Inbound SMS content must not be empty")
+    content = content.strip()
+    if not content:
+        raise InboundSmsValidationError("Inbound SMS content must not be empty")
     if len(content) > 1530:
         raise InboundSmsValidationError("Inbound SMS content exceeds 1530 characters")
 
