@@ -1,5 +1,6 @@
 import asyncio
 import re
+import uuid
 
 import pytest
 
@@ -203,3 +204,22 @@ async def test_click_to_call_rejects_invalid_sip_domain(monkeypatch):
         await FreeSwitchESL().originate_click_to_call(
             "+48500100200", "+48600100200", "agent1001", "pl_carrier"
         )
+
+
+
+@pytest.mark.asyncio
+async def test_click_to_call_uses_caller_supplied_uuid_for_cdr_correlation(monkeypatch):
+    monkeypatch.setattr(settings, "freeswitch_mode", "simulator")
+    monkeypatch.setattr(settings, "sip_domain", "pbx.example.test")
+    monkeypatch.setattr(settings, "sip_allowed_agent_extensions", "agent1001")
+    supplied = uuid.UUID("11111111-2222-4333-8444-555555555555")
+
+    result = await FreeSwitchESL().originate_click_to_call(
+        "+48500100200",
+        "+48600100200",
+        "agent1001",
+        "pl_carrier",
+        call_uuid=supplied,
+    )
+
+    assert result == f"SIM-CALL-{supplied}"
