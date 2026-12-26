@@ -171,6 +171,11 @@ async def publish_pending_sms_jobs(stop: asyncio.Event) -> None:
                             SELECT message_id
                             FROM sms_outbound_outbox
                             WHERE status = 'PENDING'
+                              AND EXISTS (
+                                  SELECT 1 FROM sms_messages m
+                                  WHERE m.id = sms_outbound_outbox.message_id
+                                    AND m.agg_status = 'QUEUED'
+                              )
                             ORDER BY created_at, message_id
                             FOR UPDATE SKIP LOCKED
                             LIMIT :batch_size
@@ -222,6 +227,7 @@ async def _claim_sms_job(message_id: str) -> dict[str, Any] | None:
                     JOIN sms_messages m ON m.id = o.message_id
                     JOIN number_pool n ON n.id = m.number_id
                     WHERE o.message_id = CAST(:message_id AS uuid)
+                      AND m.agg_status = 'QUEUED'
                     FOR UPDATE OF o
                 """),
                 {"message_id": message_id},
