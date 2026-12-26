@@ -308,7 +308,8 @@ export class WebRtcPhone {
       const definitiveRejection =
         error instanceof ApiClientError &&
         error.status >= 400 &&
-        error.status < 500;
+        error.status < 500 &&
+        error.status !== 408;
 
       if (definitiveRejection && !this.session && this.pendingOutboundTarget === destination) {
         this.clearPendingOutbound();
