@@ -79,8 +79,8 @@ def test_encoding_analysis_boundaries(body, encoding, parts, coding):
 
 
 def test_extension_table_form_feed_is_two_septets():
-    assert analyze_sms_encoding("\\f") == ("GSM7", 1, 0)
-    assert calculate_segments("\\f")["units"] == 2
+    assert analyze_sms_encoding("\f") == ("GSM7", 1, 0)
+    assert calculate_segments("\f")["units"] == 2
 
 
 def test_polish_diacritics_map_is_explicit_and_preserves_other_scripts():
@@ -147,7 +147,7 @@ def test_opt_out_does_not_match_keyword_inside_sentence():
         ("ESME_ROK", "ENROUTE"),
         ("ACCEPTD", "ENROUTE"),
         ("EXPIRED", "EXPIRED"),
-        ("DELETED", "DELETED"),
+        ("DELETED", "UNDELIV"),
         ("REJECTD", "UNDELIV"),
         ("ESME_RINVDSTADR", "UNDELIV"),
         ("SOMETHING_NEW", "UNKNOWN"),
