@@ -131,6 +131,7 @@ services:
       DEFAULT_TENANT_ID: ${DEFAULT_TENANT_ID:?Set DEFAULT_TENANT_ID in .env}
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       REDIS_URL: ${REDIS_URL:?Set authenticated REDIS_URL in .env}
+      RABBITMQ_URL: ${RABBITMQ_URL:?Set authenticated RABBITMQ_URL in .env}
       JASMIN_MODE: ${JASMIN_MODE:-simulator}
       JASMIN_HTTP_URL: ${JASMIN_HTTP_URL:-http://jasmin:1401}
       JASMIN_USERNAME: ${JASMIN_API_USER:-japi_user}
@@ -160,6 +161,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
