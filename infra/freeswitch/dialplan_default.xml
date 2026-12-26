@@ -1,14 +1,59 @@
-<include><context name="default">
-  <extension name="outbound-pl-mobile">
-    <condition field="destination_number" expression="^(\+48[1-9][0-9]{8})$">
-      <action application="set" data="hangup_after_bridge=true"/>
-      <action application="bridge" data="sofia/gateway/pl-mobile-primary/$1"/>
-    </condition>
-  </extension>
-  <extension name="reject-unverified-destination">
-    <condition field="destination_number" expression=".*">
-      <action application="respond" data="403"/>
-      <action application="hangup" data="CALL_REJECTED"/>
-    </condition>
-  </extension>
-</context></include>
+<include>
+  <context name="default">
+    <!--
+      Default dialplan is deliberately fail-closed.
+      Outbound calls are allowed only when the trusted backend has already
+      validated the caller number against number_pool (ACTIVE, verified_at,
+      voice_out=true) and marks the channel gateway_verified_cli=true.
+      The FreeSWITCH ESL listener must remain private to the backend.
+    -->
+
+    <!-- Reject Polish premium 70x and project-restricted 80x ranges first.
+         Support +48, 0048, 48 and national forms so prefix normalization
+         cannot bypass this deny rule. -->
+    <extension name="reject-premium-and-restricted-polish-ranges">
+      <condition field="destination_number" expression="^(?:(?:\+48|0048|48))?(70|80)[0-9]{7}$">
+        <action application="log" data="WARNING toll_fraud_guard blocked restricted Polish destination"/>
+        <action application="respond" data="403 Forbidden Destination"/>
+      </condition>
+    </extension>
+
+    <!-- Reject an untrusted or restricted caller identity before routing.
+         No SIP header such as X-Verified-CLIP is read by this dialplan. -->
+    <extension name="reject-restricted-caller-id">
+      <condition field="origination_caller_id_number" expression="^\+48(70|80)[0-9]{7}$">
+        <action application="log" data="WARNING toll_fraud_guard blocked restricted caller identity"/>
+        <action application="respond" data="403 Forbidden Caller Identity"/>
+      </condition>
+    </extension>
+
+    <!-- Polish outbound E.164 only. FreeSWITCH uses POSIX ERE; avoid PCRE-only
+         negative lookaheads. Any international or non-normalized destination
+         falls through to the final deny extension. -->
+    <extension name="outbound-poland-verified-cli">
+      <condition field="destination_number" expression="^\+48([1-9][0-9]{8})$"/>
+      <condition field="gateway_verified_cli" expression="^true$"/>
+      <condition field="origination_caller_id_number" expression="^\+48[1-9][0-9]{8}$">
+        <action application="set" data="target_e164=${destination_number}"/>
+        <action application="set" data="effective_caller_id_number=${origination_caller_id_number}"/>
+        <action application="set" data="origination_caller_id_number=${origination_caller_id_number}"/>
+        <action application="set" data="sip_cid_type=pid"/>
+        <action application="set" data="absolute_codec_string=PCMA,PCMU"/>
+        <action application="set" data="hangup_after_bridge=true"/>
+        <!-- Recording remains disabled until verified VOICE_RECORDING consent,
+             participant notice, access control and retention are implemented. -->
+        <action application="bridge" data="sofia/gateway/pl_carrier/${target_e164}"/>
+      </condition>
+    </extension>
+
+    <!-- No static agent1001 route: inbound DID-to-user mapping is not yet
+         provisioned or tenant-scoped. Unknown, inbound and international
+         destinations are rejected instead of being sent to a default user. -->
+    <extension name="reject-unrouted-or-non-polish-destination">
+      <condition field="destination_number" expression="^.*$">
+        <action application="log" data="WARNING dialplan_guard rejected unrouted destination"/>
+        <action application="respond" data="403 Forbidden Destination"/>
+      </condition>
+    </extension>
+  </context>
+</include>
