@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import reveal_secret,settings
 from .db import SessionLocal,close_resources,get_db,get_redis,init_resources
-from .dlr_state import resolve_dlr_transition
+from .dlr_state import aggregate_dlr_states, resolve_dlr_transition
 from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .jasmin_dlr import JasminDlrError,parse_native_dlr
@@ -73,30 +73,29 @@ async def enqueue_sms_webhook(
     )
 
 async def refresh_sms_aggregate(db: AsyncSession, message_id: str) -> dict:
-    """Recompute the logical SMS state from its correlated DLR parts."""
-    aggregate = (await db.execute(
+    """Serialize message aggregation and compute it with the shared pure state machine."""
+    await db.execute(
         text("""
-            SELECT CASE
-                WHEN bool_and(d.dlr_state = 'DELIVRD') THEN 'DELIVRD'
-                WHEN bool_or(d.dlr_state IN ('UNDELIV', 'REJECTD')) THEN
-                    CASE
-                        WHEN count(*) = 1 AND bool_or(d.dlr_state = 'REJECTD') THEN 'FAILED'
-                        WHEN count(*) = 1 THEN 'UNDELIV'
-                        ELSE 'PARTIAL'
-                    END
-                WHEN bool_or(d.dlr_state = 'EXPIRED') THEN
-                    CASE
-                        WHEN count(*) > 1 AND bool_or(d.dlr_state = 'DELIVRD') THEN 'PARTIAL'
-                        ELSE 'EXPIRED'
-                    END
-                WHEN bool_or(d.dlr_state = 'UNKNOWN') THEN 'UNKNOWN'
-                ELSE 'ENROUTE'
-            END AS agg_status
-            FROM sms_parts_dlr d
-            WHERE d.message_id = CAST(:message_id AS uuid)
+            SELECT id
+            FROM sms_messages
+            WHERE id = CAST(:message_id AS uuid)
+            FOR UPDATE
         """),
         {"message_id": message_id},
-    )).scalar_one()
+    )
+    part_states = (await db.execute(
+        text("""
+            SELECT dlr_state
+            FROM sms_parts_dlr
+            WHERE message_id = CAST(:message_id AS uuid)
+            ORDER BY part_seq
+        """),
+        {"message_id": message_id},
+    )).scalars().all()
+    try:
+        aggregate = aggregate_dlr_states(part_states)
+    except ValueError as exc:
+        raise HTTPException(409, "SMS has no DLR parts to aggregate") from exc
 
     row = (await db.execute(
         text("""
@@ -116,7 +115,6 @@ async def refresh_sms_aggregate(db: AsyncSession, message_id: str) -> dict:
         "tenant_id": str(row["tenant_id"]),
         "agg_status": row["agg_status"],
     }
-
 
 @asynccontextmanager
 async def lifespan(_:FastAPI):
