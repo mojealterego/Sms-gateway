@@ -17,7 +17,7 @@ from .config import reveal_secret,settings
 from .db import SessionLocal,close_resources,get_db,get_redis,init_resources
 from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
-from .number_pool import rotate_sender,select_sender
+from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .schemas import ConsentCreate,JasminDlr,JasminMo,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest
 from .security import SecurityError,check_geo_fencing,enforce_sms_rate_limits,validate_webhook_url,verify_api_key,verify_callback_signature
 from .sms_utils import calculate_segments,is_opt_out_message,normalize_smsc_id,validate_polish_sms_content
@@ -228,20 +228,32 @@ async def create_consent(payload:ConsentCreate,tenant:str=Depends(require_api_ke
 @app.post("/v1/numbers/{number_id}/rotate")
 async def rotate_number(number_id:str,payload:RotateNumberRequest,tenant:str=Depends(require_api_key),
                         db:AsyncSession=Depends(get_db)):
-    recipient=(await db.execute(text("""
-      SELECT recipient_e164 FROM sticky_sender_routes WHERE tenant_id=:tenant AND number_id=:number
-      ORDER BY last_activity DESC LIMIT 1
-    """),{"tenant":tenant,"number":number_id})).scalar_one_or_none()
-    await db.commit()
-    if not recipient:
-        raise HTTPException(404,"No sticky route uses this number")
+    try:
+        old_number_id=uuid.UUID(number_id)
+    except ValueError as exc:
+        raise HTTPException(422,"Invalid number id") from exc
     try:
         async with db.begin():
-            selected=await rotate_sender(db,tenant,recipient,payload.new_number_id,payload.quarantine_previous)
-    except (LookupError,ValueError) as exc:
-        raise HTTPException(409,str(exc)) from exc
-    return {"recipient":recipient,"previous_number_id":number_id,
-            "number_id":str(selected["id"]),"from":selected["e164_number"]}
+            rotation=await rotate_pool_number(
+                db,
+                tenant,
+                old_number_id,
+                recipient_e164=payload.recipient_e164,
+                quarantine_current=payload.quarantine_previous,
+                new_number_id=payload.new_number_id,
+            )
+    except LookupError as exc:
+        message=str(exc)
+        code=404 if "route uses" in message or "route changed" in message else 409
+        raise HTTPException(code,message) from exc
+    return {
+        "recipient":rotation["recipient_e164"],
+        "previous_number_id":rotation["rotated_from_id"],
+        "number_id":rotation["rotated_to_id"],
+        "from":rotation["rotated_to_e164"],
+        "routes_moved":rotation["routes_moved"],
+        "quarantined_previous":rotation["quarantined_old"],
+    }
 
 @app.post("/internal/jasmin/dlr")
 async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=None)):
@@ -330,13 +342,8 @@ async def webrtc_token(tenant:str=Depends(require_api_key)):
 
 @app.post("/v1/voice/calls")
 async def voice_call(payload:VoiceCallRequest,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
-    number=(await db.execute(text("""
-      SELECT id,e164_number FROM number_pool WHERE id=:id AND tenant_id=:tenant AND status='ACTIVE'
-        AND capabilities->>'voice_out'='true' AND verified_at IS NOT NULL
-    """),{"id":payload.from_number_id,"tenant":tenant})).mappings().first()
+    number=await verify_clip_ownership(db,tenant,payload.from_number_id)
     await db.commit()
-    if not number:
-        raise HTTPException(403,"Caller ID is not a verified number assigned to tenant")
     try:
         call=await freeswitch.originate(number["e164_number"],payload.to)
     except FreeSwitchError as exc:
