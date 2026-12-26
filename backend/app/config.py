@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     freeswitch_password: SecretStr = SecretStr("")
     sip_jwt_secret: SecretStr = SecretStr("local-dev-sip-secret-change-before-production")
     sip_wss_url: str = "wss://localhost:7443"
+    sip_domain: str = "localhost"
+    sip_allowed_agent_extensions: str = "agent1001"
 
     # Coturn REST credentials.
     turn_host: str = "localhost"
@@ -140,6 +142,10 @@ class Settings(BaseSettings):
         return [item.strip() for item in self.blocked_prefixes.split(",") if item.strip()]
 
     @property
+    def sip_allowed_agent_extensions_list(self) -> list[str]:
+        return [item.strip() for item in self.sip_allowed_agent_extensions.split(",") if item.strip()]
+
+    @property
     def turn_urls_list(self) -> list[str]:
         if self.turn_urls:
             return [item.strip() for item in self.turn_urls.split(",") if item.strip()]
@@ -182,6 +188,10 @@ class Settings(BaseSettings):
 
         if self.freeswitch_mode == "esl" and self.freeswitch_host in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("FREESWITCH_HOST must point to the configured ESL service in production")
+        if self.freeswitch_mode == "esl" and self.sip_domain == "localhost":
+            raise ValueError("SIP_DOMAIN must be configured for click-to-call in production")
+        if self.freeswitch_mode == "esl" and not self.sip_allowed_agent_extensions_list:
+            raise ValueError("SIP_ALLOWED_AGENT_EXTENSIONS must contain at least one authorized extension")
         if self.turn_host in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("TURN_HOST must be a publicly reachable DNS name or IP in production")
         return self
