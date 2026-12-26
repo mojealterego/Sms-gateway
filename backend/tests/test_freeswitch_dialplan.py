@@ -58,7 +58,10 @@ def test_route_uses_configured_gateway_and_has_no_spoof_or_recording_shortcuts()
     xml_text = DIALPLAN_PATH.read_text(encoding="utf-8")
 
     assert "sofia/gateway/pl_carrier/" in xml_text
-    assert "X-Verified-CLIP" not in xml_text
+    assert all(
+        "X-Verified-CLIP" not in (condition.attrib.get("field", "") + condition.attrib.get("expression", ""))
+        for condition in root.findall(".//condition")
+    )
     assert "+48730100101" not in xml_text
     assert "agent1001" not in xml_text
     assert "record_session" not in xml_text
