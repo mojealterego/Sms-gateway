@@ -29,6 +29,7 @@ type UiState = "Idle" | "Loading" | "Success" | "Empty" | "Error";
 type WebSocketState = "OFFLINE" | "CONNECTING" | "CONNECTED" | "RETRYING";
 
 const MAX_SMS_LENGTH = 1530;
+const MAX_SMS_PARTS = 10;
 
 interface GatewaySocketEvent {
   type: string;
@@ -858,7 +859,8 @@ export default function App() {
     }
   }
 
-  const canSendSms = apiKey.length > 0 && loadState !== "Loading";
+  const smsExceedsSegmentLimit = segmentEstimate.parts > MAX_SMS_PARTS;
+  const canSendSms = apiKey.length > 0 && loadState !== "Loading" && !smsExceedsSegmentLimit;
   const canCall =
     selectedClip !== null &&
     callTarget.trim().length > 0 &&
