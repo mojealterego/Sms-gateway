@@ -18,6 +18,7 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--strictPort"]
 # Production build: Vite embeds this public API URL into the static bundle.
 FROM frontend-dependencies AS build
 ARG VITE_API_BASE_URL
+ARG VITE_WS_BASE_URL=""
 RUN test -n "$VITE_API_BASE_URL" \
     && npm run build
 
