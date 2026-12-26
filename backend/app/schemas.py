@@ -107,19 +107,27 @@ class SmsStatusResponse(APIModel):
 
 class NumberCreateRequest(APIModel):
     e164_number: str
-    carrier_id: str = Field(default="actio_pl", min_length=1, max_length=64)
-    smpp_cid: str = Field(default="pl_primary_smpp", min_length=1, max_length=128)
-    sip_trunk_id: str = Field(default="pl_carrier", min_length=1, max_length=128)
+    carrier_id: str = Field(min_length=1, max_length=32)
+    smpp_cid: str | None = Field(default=None, min_length=1, max_length=64)
+    sip_trunk_id: str | None = Field(default=None, min_length=1, max_length=64)
     daily_sms_cap: int = Field(default=2000, ge=10, le=500000)
-    sms_mt: bool = True
-    sms_mo: bool = True
-    voice_out: bool = True
-    voice_in: bool = True
+    # Capabilities stay disabled until a real carrier integration is verified.
+    sms_mt: bool = False
+    sms_mo: bool = False
+    voice_out: bool = False
+    voice_in: bool = False
 
     @field_validator("e164_number")
     @classmethod
     def validate_e164(cls, value: str) -> str:
         return _validate_polish_number(value)
+
+    @field_validator("carrier_id", "smpp_cid", "sip_trunk_id")
+    @classmethod
+    def validate_provider_identifiers(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
+            raise ValueError("Provider identifiers may contain only letters, digits, dot, underscore and hyphen")
+        return value
 
 
 class NumberStatusUpdate(APIModel):
@@ -151,8 +159,8 @@ class NumberPoolOut(APIModel):
     id: UUID
     e164_number: str
     carrier_id: str
-    smpp_cid: str
-    sip_trunk_id: str
+    smpp_cid: str | None = None
+    sip_trunk_id: str | None = None
     capabilities: dict[str, Any]
     status: str
     dlr_health_pct: float = Field(ge=0, le=100)
