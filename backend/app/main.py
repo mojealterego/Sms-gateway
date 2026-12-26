@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+from urllib.parse import urlencode
 from fastapi.responses import PlainTextResponse
 import uuid
 from contextlib import asynccontextmanager
@@ -1065,16 +1066,24 @@ async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=N
     return {"ack":"accepted","message_id":result["message_id"]}
 
 
-@app.post("/internal/jasmin/native-mo", response_class=PlainTextResponse)
+@app.api_route("/internal/jasmin/native-mo", methods=["GET","POST"], response_class=PlainTextResponse)
 async def jasmin_native_mo(request:Request, token:str|None=None):
     """Accept token-authenticated native Jasmin form callbacks."""
     supplied_tokens=request.query_params.getlist("token")
     if len(supplied_tokens)!=1 or token!=supplied_tokens[0]:
         raise HTTPException(401,"Invalid native Jasmin MO token")
-    content_type=request.headers.get("content-type","").split(";",1)[0].strip().lower()
-    if content_type!="application/x-www-form-urlencoded":
-        raise HTTPException(415,"Expected form-urlencoded Jasmin MO callback")
-    raw=await request.body()
+    if request.method=="POST":
+        content_type=request.headers.get("content-type","").split(";",1)[0].strip().lower()
+        if content_type!="application/x-www-form-urlencoded":
+            raise HTTPException(415,"Expected form-urlencoded Jasmin MO callback")
+        raw=await request.body()
+    else:
+        query_fields=[
+            (key,value)
+            for key,value in request.query_params.multi_items()
+            if key!="token"
+        ]
+        raw=urlencode(query_fields).encode("utf-8")
     try:
         payload=parse_native_mo(
             raw,
