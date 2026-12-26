@@ -27,7 +27,7 @@ from .logging_security import QuerySecretRedactionFilter
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
 from .schemas import (ConsentCreate,ConsentWithdrawalRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
-from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
+from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_sip_digest_ha1,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
 from .sms_utils import calculate_segments,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
 from .sms_queue import queue_broker, publish_pending_sms_jobs, run_sms_outbound_worker
@@ -1147,8 +1147,40 @@ async def webrtc_token(
             agent_id,
             ttl_seconds=settings.turn_ttl_seconds,
         )
+        ha1,ha1b=generate_sip_digest_ha1(
+            agent_id,
+            settings.sip_domain,
+            sip_password,
+        )
     except SecurityError as exc:
         raise HTTPException(422,str(exc)) from exc
+
+    # Kamailio auth_db reads only the non-expired HA1/HA1b view.
+    # No plaintext SIP password is stored in PostgreSQL.
+    sip_expiry=int(sip_password.split(".",1)[0])
+    sip_expires_at=datetime.fromtimestamp(sip_expiry,tz=timezone.utc)
+    await db.execute(text("""
+      INSERT INTO sip_agent_credentials(
+        username,domain,tenant_id,ha1,ha1b,expires_at,updated_at
+      )
+      VALUES(
+        :username,:domain,CAST(:tenant AS uuid),:ha1,:ha1b,:expires_at,now()
+      )
+      ON CONFLICT(username,domain)
+      DO UPDATE SET
+        tenant_id=EXCLUDED.tenant_id,
+        ha1=EXCLUDED.ha1,
+        ha1b=EXCLUDED.ha1b,
+        expires_at=EXCLUDED.expires_at,
+        updated_at=now()
+    """),{
+        "username":agent_id,
+        "domain":settings.sip_domain,
+        "tenant":tenant,
+        "ha1":ha1,
+        "ha1b":ha1b,
+        "expires_at":sip_expires_at,
+    })
 
     clips=(await db.execute(text("""
       SELECT id,e164_number
@@ -1162,13 +1194,11 @@ async def webrtc_token(
 
     import jwt
     now=datetime.now(timezone.utc)
-    expires_at=datetime.fromtimestamp(int(turn_username.split(":",1)[0]),tz=timezone.utc)
-    sip_expires=int((now+timedelta(seconds=settings.turn_ttl_seconds)).timestamp())
     session_token=jwt.encode(
         {
             "tenant":tenant,
             "sub":agent_id,
-            "exp":sip_expires,
+            "exp":sip_expiry,
         },
         reveal_secret(settings.sip_jwt_secret),
         algorithm="HS256",
@@ -1179,6 +1209,8 @@ async def webrtc_token(
         "username":turn_username,
         "credential":turn_credential,
     }
+
+    await db.commit()
     return WebRtcTokenResponse(
         wss_url=settings.sip_wss_url,
         sip_uri=f"sip:{agent_id}@{settings.sip_domain}",
@@ -1193,7 +1225,7 @@ async def webrtc_token(
             for row in clips
         ],
         token=session_token,
-        expires_at=expires_at,
+        expires_at=sip_expires_at,
         sip_wss_url=settings.sip_wss_url,
         mode=settings.freeswitch_mode,
         turn=turn_payload,
