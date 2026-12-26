@@ -6,6 +6,7 @@ import { WebRtcPhone, type PhoneCallbacks } from "./webrtcPhone";
 const sipState = vi.hoisted(() => ({
   userAgent: undefined as unknown,
   registerer: undefined as unknown,
+  registrationFails: false,
 }));
 
 vi.mock("sip.js", () => {
@@ -48,6 +49,9 @@ vi.mock("sip.js", () => {
     };
 
     register = vi.fn(async () => {
+      if (sipState.registrationFails) {
+        throw new Error("SIP registration rejected");
+      }
       this.state = RegistererState.Registered;
       this.stateChange.emit(RegistererState.Registered);
     });
@@ -251,6 +255,7 @@ describe("WebRtcPhone", () => {
   beforeEach(() => {
     sipState.userAgent = undefined;
     sipState.registerer = undefined;
+    sipState.registrationFails = false;
   });
 
   afterEach(() => {
@@ -427,8 +432,18 @@ describe("WebRtcPhone", () => {
   });
 
   it("cleans up the user agent when registration fails", async () => {
-    const { phone, userAgent } = await registerPhone;
-    await phone.disconnect();
-    expect(userAgent.stop).toHaveBeenCalled();
+    sipState.registrationFails = true;
+    const audio = createAudioElement();
+    const callbacks = createCallbacks();
+    const phone = new WebRtcPhone(audio, callbacks, createGateway());
+
+    await expect(phone.connect(createToken())).rejects.toThrow("SIP registration rejected");
+
+    const userAgent = sipState.userAgent as FakeUserAgent;
+    expect(userAgent.stop).toHaveBeenCalledOnce();
+    expect(callbacks.onStateChange).toHaveBeenCalledWith(
+      "OFFLINE",
+      "SIP registration rejected",
+    );
   });
 });
