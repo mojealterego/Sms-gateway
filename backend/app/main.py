@@ -23,7 +23,8 @@ from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .schemas import ConsentCreate,JasminDlr,JasminMo,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest
 from .security import SecurityError,check_geo_fencing,enforce_sms_rate_limits,validate_webhook_url,verify_api_key,verify_callback_signature
 from .sms_utils import calculate_segments,is_opt_out_message,normalize_smsc_id,validate_polish_sms_content
-from .workers import expiry_loop
+from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
+from .sms_queue import queue_broker, publish_pending_sms_jobs, run_sms_outbound_worker
 from .ws_manager import ws_manager
 
 logging.basicConfig(level=getattr(logging,settings.log_level.upper(),logging.INFO))
@@ -32,7 +33,7 @@ bearer=HTTPBearer(auto_error=False)
 jasmin=JasminClient()
 freeswitch=FreeSwitchESL()
 worker_stop=asyncio.Event()
-worker_task=None
+worker_tasks:list[asyncio.Task]=[]
 
 async def require_api_key(credentials:HTTPAuthorizationCredentials|None=Depends(bearer))->str:
     token=credentials.credentials if credentials else None
@@ -42,19 +43,40 @@ async def require_api_key(credentials:HTTPAuthorizationCredentials|None=Depends(
 
 @asynccontextmanager
 async def lifespan(_:FastAPI):
-    global worker_task
+    global worker_tasks
     await init_resources()
+    try:
+        await queue_broker.connect()
+    except Exception:
+        await close_resources()
+        raise
+
     worker_stop.clear()
-    worker_task=asyncio.create_task(expiry_loop(worker_stop))
+    worker_tasks = [
+        asyncio.create_task(expiry_loop(worker_stop), name="sms-expiry-worker"),
+        asyncio.create_task(publish_pending_sms_jobs(worker_stop), name="sms-outbox-publisher"),
+        asyncio.create_task(run_sms_outbound_worker(worker_stop), name="sms-outbound-consumer"),
+        asyncio.create_task(
+            run_dlr_health_and_expiry_sweeper(worker_stop),
+            name="sms-dlr-health-sweeper",
+        ),
+        asyncio.create_task(
+            run_webhook_outbox_worker(worker_stop),
+            name="customer-webhook-outbox",
+        ),
+    ]
     try:
         yield
     finally:
         worker_stop.set()
+        for task in worker_tasks:
+            task.cancel()
+        if worker_tasks:
+            await asyncio.gather(*worker_tasks, return_exceptions=True)
+        worker_tasks = []
         try:
-            if worker_task:
-                await worker_task
+            await queue_broker.close()
         finally:
-            worker_task=None
             await close_resources()
 
 app=FastAPI(title="PL Telco Gateway",version="0.1.0",lifespan=lifespan)
