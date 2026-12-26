@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionState, type Invitation } from "sip.js";
+import { ApiClientError } from "./api";
 import type { VoiceCallAccepted, WebRtcToken } from "./api";
 import { WebRtcPhone, type PhoneCallbacks } from "./webrtcPhone";
 
@@ -475,6 +476,60 @@ describe("WebRtcPhone", () => {
     );
 
     await phone.disconnect();
+  });
+
+  it("keeps an ambiguous HTTP timeout pending instead of allowing an immediate retry", async () => {
+    const gateway = {
+      originateCall: vi.fn(async () => {
+        throw new ApiClientError("Przekroczono limit czasu połączenia z API.", 408);
+      }),
+    };
+    const { phone, callbacks } = await registerPhone(createToken(), gateway);
+
+    await expect(
+      phone.call("+48600100200", "+48500100200"),
+    ).rejects.toThrow("Przekroczono limit czasu");
+
+    expect(callbacks.onStateChange).toHaveBeenCalledWith(
+      "CALLING",
+      expect.stringContaining("niejednoznaczny"),
+    );
+    await expect(phone.hangup()).rejects.toThrow("nie utworzył jeszcze sesji SIP");
+
+    await phone.disconnect();
+  });
+
+  it("clears pending state after a definitive API authorization rejection", async () => {
+    const gateway = {
+      originateCall: vi.fn(async () => {
+        throw new ApiClientError("Brak uprawnień do numeru CLI.", 403);
+      }),
+    };
+    const { phone, callbacks } = await registerPhone(createToken(), gateway);
+
+    await expect(
+      phone.call("+48600100200", "+48500100200"),
+    ).rejects.toThrow("Brak uprawnień do numeru CLI.");
+
+    await expect(phone.hangup()).resolves.toBeUndefined();
+    expect(callbacks.onStateChange).toHaveBeenCalledWith(
+      "REGISTERED",
+      "Brak uprawnień do numeru CLI.",
+    );
+
+    await phone.disconnect();
+  });
+
+  it("rejects expired WebRTC credentials before opening a SIP transport", async () => {
+    const audio = createAudioElement();
+    const callbacks = createCallbacks();
+    const phone = new WebRtcPhone(audio, callbacks, createGateway());
+
+    await expect(
+      phone.connect(createToken({ expires_at: new Date(Date.now() - 10_000).toISOString() })),
+    ).rejects.toThrow("Token SIP/TURN wygasł");
+
+    expect(sipState.userAgent).toBeUndefined();
   });
 
   it("cleans up the user agent when registration fails", async () => {
