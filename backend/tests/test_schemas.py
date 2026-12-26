@@ -89,9 +89,10 @@ def test_agent_extension_is_constrained():
 def test_number_create_validates_e164_and_caps():
     item = NumberCreateRequest(e164_number="+48500100200", carrier_id="carrier_pl_01")
     assert item.daily_sms_cap == 2000
-    assert item.capabilities if hasattr(item, "capabilities") else not any(
-        (item.sms_mt, item.sms_mo, item.voice_out, item.voice_in)
-    )
+    assert item.sms_mt is False
+    assert item.sms_mo is False
+    assert item.voice_out is False
+    assert item.voice_in is False
     assert item.smpp_cid is None
     assert item.sip_trunk_id is None
     with pytest.raises(ValidationError):
