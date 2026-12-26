@@ -82,10 +82,11 @@ Panel React udostępnia trzy sekcje: **Skrzynka SMS 2-Way**, **Pula numerów** o
 
 - Skrzynka obsługuje wątki Sticky Sender, wysyłkę SMS z wyborem strategii nadawcy, podgląd kodowania i segmentów oraz odświeżanie statusów przez WebSocket.
 - Symulacja MO działa tylko w \`jasmin_mode=simulator\` i wymaga aktywnego, zweryfikowanego numeru z capability \`sms_mo\`.
-- Nowy numer jest dodawany w \`QUARANTINE\` z wyłączonymi capabilities. UI nie pozwala go aktywować, dopóki backend nie zapisze \`verified_at\`; samo dodanie wpisu nie jest dowodem własności DID.
+- Nowy numer jest dodawany w \`QUARANTINE\`. Formularz może zapisać identyfikatory konektorów SMPP/SIP i żądane capabilities; backend wymaga konektora, gdy dana capability jest zaznaczona. UI nie pozwala aktywować numeru, dopóki backend nie zapisze \`verified_at\`; samo dodanie wpisu ani wpisanie connector ID nie jest dowodem własności DID.
+- Niepewny wynik wysyłki SMS zachowuje Idempotency-Key oraz SHA-256 payloadu w \`sessionStorage\` (bez treści wiadomości). Po odświeżeniu trzeba odtworzyć identyczne dane, aby frontend pozwolił ponowić żądanie z tym samym kluczem; backend chroni przed utworzeniem drugiej wiadomości.
 - Rotacja numeru używa tenant-scoped endpointu backendu. Nie jest wykonywana lokalnie w przeglądarce.
 - Softphone pobiera token SIP/TURN przez API, rejestruje SIP.js, a click-to-call wykonuje przez backend. Lista prezentowanych CLI pochodzi wyłącznie z \`allowed_clips\`; nie ma bezpośredniego SIP INVITE do dowolnego celu ani nagłówka \`X-Verified-CLIP\` wprowadzającego CLI.
-- W trybie SIP \`freeswitch_mode=esl\` wymagane są działający Kamailio WSS, FreeSWITCH ESL, TURN i aktywny zweryfikowany numer Voice-out. Tryb symulatora nie rejestruje prawdziwego agenta SIP.
+- W trybie \`freeswitch_mode=simulator\` panel może wykonać Click-to-Call przez API i zapisać symulowany CDR; nie rejestruje SIP ani nie wykonuje połączenia operatorskiego. W trybie \`freeswitch_mode=esl\` wymagane są działający Kamailio WSS, FreeSWITCH ESL, TURN i aktywny zweryfikowany numer Voice-out; click-to-call wymaga zarejestrowanego agenta SIP.
 - Zdarzenia WebSocket używają koperty z polem \`type\` (np. \`sms.dlr\`, \`sms.received\`, \`number.quarantined\`, \`call.incoming\`, \`call.status\`). Po zerwaniu transportu frontend ponawia połączenie z ograniczonym backoffem.
 - Nagrywanie rozmów pozostaje wyłączone. Czas oczekiwania na INVITE agenta po click-to-call wynosi 45 sekund; timeout nie odblokowuje automatycznie kolejnego originate. Operator musi rozstrzygnąć wynik przez CDR.
 
