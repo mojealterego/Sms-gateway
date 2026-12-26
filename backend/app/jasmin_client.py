@@ -1,6 +1,7 @@
 """Jasmin HTTP API adapter with strict response parsing and safe failure handling."""
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from typing import Any
@@ -63,7 +64,7 @@ class JasminClient:
             raise JasminError("Jasmin returned an empty or oversized response")
 
         try:
-            parsed: Any = __import__("json").loads(answer)
+            parsed: Any = json.loads(answer)
         except (ValueError, TypeError):
             parsed = None
 
