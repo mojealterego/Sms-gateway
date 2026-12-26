@@ -34,6 +34,22 @@ _ELIGIBLE_SMS_SELECT = """
 """
 
 
+async def _lock_pool_shared(session: AsyncSession, tenant_id: str) -> None:
+    """Allow concurrent sender resolution while excluding a pool-wide rotation."""
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:key, 0))"),
+        {"key": f"sms-pool:{tenant_id}"},
+    )
+
+
+async def _lock_pool_exclusive(session: AsyncSession, tenant_id: str) -> None:
+    """Pause sender resolution while a DID rotation changes pool routes."""
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"sms-pool:{tenant_id}"},
+    )
+
+
 async def _lock_recipient(
     session: AsyncSession,
     tenant_id: str,
@@ -122,6 +138,7 @@ async def select_sender(
     if not 0 <= minimum_health <= 100:
         raise ValueError("minimum_health must be between 0 and 100")
 
+    await _lock_pool_shared(session, tenant)
     await _lock_recipient(session, tenant, recipient)
 
     if normalized_strategy is PoolStrategy.sticky and exclude_id is None:
@@ -270,6 +287,7 @@ async def rotate_pool_number(
     The caller owns the SQL transaction. If no replacement or no matching
     route exists, the operation raises and the caller must roll back.
     """
+    await _lock_pool_exclusive(session, tenant_id)
     old_result = await session.execute(
         text("""
             SELECT id, status
@@ -397,6 +415,7 @@ async def rotate_sender(
     quarantine: bool,
 ) -> dict[str, Any]:
     """Backward-compatible single-recipient rotation adapter."""
+    await _lock_pool_exclusive(session, tenant)
     old_result = await session.execute(
         text("""
             SELECT number_id
