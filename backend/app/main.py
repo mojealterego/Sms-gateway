@@ -25,7 +25,7 @@ from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
 from .schemas import (ConsentCreate,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
 from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
-from .sms_utils import calculate_segments,is_opt_out_message,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
+from .sms_utils import calculate_segments,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
 from .sms_queue import queue_broker, publish_pending_sms_jobs, run_sms_outbound_worker
 from .ws_manager import ws_manager
@@ -750,6 +750,7 @@ async def _ingest_mo_message(
             query=await db.execute(text("""
               SELECT id,tenant_id,capabilities
               FROM number_pool
+              JOIN tenants ON tenants.id=number_pool.tenant_id AND tenants.status='ACTIVE'
               WHERE e164_number=:did
                 AND status='ACTIVE'
                 AND verified_at IS NOT NULL
@@ -975,6 +976,7 @@ async def resolve_inbound_call_route(
     result=await db.execute(text("""
       SELECT np.id,np.tenant_id,np.e164_number,ssr.assigned_agent
       FROM number_pool np
+      JOIN tenants t ON t.id=np.tenant_id AND t.status='ACTIVE'
       LEFT JOIN sticky_sender_routes ssr
         ON ssr.tenant_id=np.tenant_id
        AND ssr.number_id=np.id
