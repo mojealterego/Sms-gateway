@@ -147,7 +147,9 @@ class FreeSwitchESL:
         """Originate a verified caller ID directly to the configured carrier gateway."""
         _validate_eligible_number(caller)
         _validate_eligible_number(callee)
-        call_uuid = uuid.uuid4()
+        call_uuid = call_uuid or uuid.uuid4()
+        if not isinstance(call_uuid, uuid.UUID):
+            raise FreeSwitchError("Invalid call UUID")
         if settings.freeswitch_mode == "simulator":
             return "SIM-CALL-" + str(call_uuid)
 
@@ -170,6 +172,7 @@ class FreeSwitchESL:
         sip_trunk_id: str,
         *,
         record: bool = False,
+        call_uuid: uuid.UUID | None = None,
     ) -> str:
         """Call the authorized agent first, then bridge that channel to the carrier."""
         _validate_eligible_number(caller)
