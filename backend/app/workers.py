@@ -88,6 +88,12 @@ async def expire_stale_messages() -> int:
                     finalized_at = now()
                     WHERE agg_status IN ('QUEUED', 'SENT')
                       AND created_at < now() - INTERVAL '24 hours'
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM sms_outbound_outbox o
+                          WHERE o.message_id = sms_messages.id
+                            AND o.status = 'PROCESSING'
+                      )
                     RETURNING id, tenant_id, agg_status
                 """)
             )
