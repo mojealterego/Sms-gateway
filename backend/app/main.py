@@ -877,19 +877,20 @@ async def simulate_mo(
 
 @app.post("/v1/voice/webrtc-token",response_model=WebRtcTokenResponse)
 async def webrtc_token(
-    payload:WebRtcTokenRequest,
+    payload:WebRtcTokenRequest|None=None,
     tenant:str=Depends(require_api_key),
     db:AsyncSession=Depends(get_db),
 ):
-    if payload.agent_id not in settings.sip_allowed_agent_extensions_list:
+    agent_id=payload.agent_id if payload is not None else "agent1001"
+    if agent_id not in settings.sip_allowed_agent_extensions_list:
         raise HTTPException(403,"SIP agent is not authorized for this gateway")
     try:
         turn_username,turn_credential=generate_turn_credentials(
-            payload.agent_id,
+            agent_id,
             ttl_seconds=settings.turn_ttl_seconds,
         )
         sip_password=generate_ephemeral_sip_password(
-            payload.agent_id,
+            agent_id,
             ttl_seconds=3600,
         )
     except SecurityError as exc:
@@ -912,7 +913,7 @@ async def webrtc_token(
     session_token=jwt.encode(
         {
             "tenant":tenant,
-            "sub":payload.agent_id,
+            "sub":agent_id,
             "exp":sip_expires,
         },
         reveal_secret(settings.sip_jwt_secret),
@@ -926,8 +927,8 @@ async def webrtc_token(
     }
     return WebRtcTokenResponse(
         wss_url=settings.sip_wss_url,
-        sip_uri=f"sip:{payload.agent_id}@{settings.sip_domain}",
-        authorization_username=payload.agent_id,
+        sip_uri=f"sip:{agent_id}@{settings.sip_domain}",
+        authorization_username=agent_id,
         ephemeral_password=sip_password,
         turn_urls=turn_urls,
         turn_username=turn_username,
