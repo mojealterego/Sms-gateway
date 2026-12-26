@@ -4,6 +4,7 @@ from pydantic import ValidationError
 from app.schemas import (
     ConsentCreate,
     JasminMo,
+    InboundRouteRequest,
     MockMoSimulateRequest,
     NumberCreateRequest,
     NumberStatusUpdate,
@@ -152,3 +153,46 @@ def test_rotate_request_validates_target_recipient():
         RotateNumberRequest(recipient_e164="not-a-number")
     with pytest.raises(ValidationError):
         RotateNumberRequest(recipient_e164="+48701234567")
+
+
+def test_inbound_voice_route_requires_polish_e164():
+    route = InboundRouteRequest(caller="+48500100200", did="+48500100201")
+    assert route.caller == "+48500100200"
+    assert route.did == "+48500100201"
+    with pytest.raises(ValidationError):
+        InboundRouteRequest(caller="500100200", did="+48500100201")
+    with pytest.raises(ValidationError):
+        InboundRouteRequest(caller="+48500100200", did="+48701234567")
+
+
+def test_number_create_does_not_assume_operator_capabilities():
+    item = NumberCreateRequest(
+        e164_number="+48500100200",
+        carrier_id="carrier_pl_01",
+    )
+    assert item.sms_mt is False
+    assert item.sms_mo is False
+    assert item.voice_out is False
+    assert item.voice_in is False
+    assert item.smpp_cid is None
+    assert item.sip_trunk_id is None
+
+
+def test_number_pool_output_allows_unconfigured_operator_endpoints():
+    from app.schemas import NumberPoolOut
+    from uuid import uuid4
+
+    item = NumberPoolOut(
+        id=uuid4(),
+        e164_number="+48500100200",
+        carrier_id="carrier_pl_01",
+        smpp_cid=None,
+        sip_trunk_id=None,
+        capabilities={"sms_mt": False, "sms_mo": False, "voice_out": False, "voice_in": False},
+        status="QUARANTINE",
+        dlr_health_pct=100,
+        daily_sms_cap=2000,
+        daily_sms_sent=0,
+    )
+    assert item.smpp_cid is None
+    assert item.sip_trunk_id is None
