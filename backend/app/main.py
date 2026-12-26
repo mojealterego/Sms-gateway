@@ -772,6 +772,9 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
 @app.post("/internal/jasmin/native-dlr", response_class=PlainTextResponse)
 async def jasmin_native_dlr(request: Request, token: str | None = None):
     """Accept Jasmin native callbacks; ACK only after the state and webhook commit."""
+    supplied_tokens = request.query_params.getlist("token")
+    if len(supplied_tokens) != 1 or token != supplied_tokens[0]:
+        raise HTTPException(401, "Invalid Jasmin DLR callback token")
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/x-www-form-urlencoded":
         raise HTTPException(415, "Expected form-urlencoded Jasmin callback")
@@ -1052,6 +1055,9 @@ async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=N
 @app.post("/internal/jasmin/native-mo", response_class=PlainTextResponse)
 async def jasmin_native_mo(request:Request, token:str|None=None):
     """Accept token-authenticated native Jasmin form callbacks."""
+    supplied_tokens=request.query_params.getlist("token")
+    if len(supplied_tokens)!=1 or token!=supplied_tokens[0]:
+        raise HTTPException(401,"Invalid native Jasmin MO token")
     content_type=request.headers.get("content-type","").split(";",1)[0].strip().lower()
     if content_type!="application/x-www-form-urlencoded":
         raise HTTPException(415,"Expected form-urlencoded Jasmin MO callback")
