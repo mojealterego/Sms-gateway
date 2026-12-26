@@ -113,3 +113,93 @@ async def test_esl_rejects_invalid_content_length(monkeypatch):
             monkeypatch,
             b"Content-Type: api/response\\nContent-Length: invalid\\n\\n",
         )
+
+
+@pytest.mark.asyncio
+async def test_click_to_call_simulator_uses_allowlisted_agent_and_number_trunk(monkeypatch):
+    monkeypatch.setattr(settings, "freeswitch_mode", "simulator")
+    monkeypatch.setattr(settings, "sip_domain", "pbx.example.test")
+    monkeypatch.setattr(settings, "sip_allowed_agent_extensions", "agent1001,agent1002")
+    result = await FreeSwitchESL().originate_click_to_call(
+        "+48500100200", "+48600100200", "agent1001", "pl_primary_smpp"
+    )
+    assert re.fullmatch(r"SIM-CALL-[0-9a-f-]{36}", result)
+
+
+@pytest.mark.asyncio
+async def test_click_to_call_rejects_unallowlisted_or_injected_agent(monkeypatch):
+    monkeypatch.setattr(settings, "freeswitch_mode", "simulator")
+    monkeypatch.setattr(settings, "sip_allowed_agent_extensions", "agent1001")
+    with pytest.raises(FreeSwitchError, match="not enabled"):
+        await FreeSwitchESL().originate_click_to_call(
+            "+48500100200", "+48600100200", "agent1002", "pl_primary_smpp"
+        )
+    with pytest.raises(FreeSwitchError, match="Invalid SIP agent"):
+        await FreeSwitchESL().originate_click_to_call(
+            "+48500100200", "+48600100200", "agent1001} &hangup()", "pl_primary_smpp"
+        )
+
+
+@pytest.mark.asyncio
+async def test_click_to_call_rejects_unsafe_trunk_and_recording(monkeypatch):
+    monkeypatch.setattr(settings, "freeswitch_mode", "simulator")
+    with pytest.raises(FreeSwitchError, match="trunk"):
+        await FreeSwitchESL().originate_click_to_call(
+            "+48500100200", "+48600100200", "agent1001", "primary}/evil"
+        )
+    with pytest.raises(FreeSwitchError, match="recording is disabled"):
+        await FreeSwitchESL().originate_click_to_call(
+            "+48500100200", "+48600100200", "agent1001", "pl_primary_smpp", record=True
+        )
+
+
+@pytest.mark.asyncio
+async def test_click_to_call_esl_uses_agent_and_database_trunk(monkeypatch):
+    captured = []
+    response_body = b"+OK call accepted"
+
+    async def fake_freeswitch(reader, writer):
+        writer.write(b"Content-Type: auth/request\n\n")
+        await writer.drain()
+        auth = await asyncio.wait_for(reader.readuntil(b"\n\n"), timeout=2)
+        assert b"auth test-secret" in auth
+        writer.write(b"Content-Type: command/reply\nReply-Text: +OK accepted\n\n")
+        await writer.drain()
+        command = await asyncio.wait_for(reader.readuntil(b"\n\n"), timeout=2)
+        captured.append(command.decode("ascii"))
+        response = (
+            b"Content-Type: api/response\nContent-Length: "
+            + str(len(response_body)).encode("ascii")
+            + b"\n\n"
+            + response_body
+        )
+        writer.write(response)
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(fake_freeswitch, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(settings, "freeswitch_mode", "esl")
+    monkeypatch.setattr(settings, "freeswitch_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "freeswitch_port", port)
+    monkeypatch.setattr(settings, "freeswitch_password", "test-secret")
+    monkeypatch.setattr(settings, "sip_domain", "pbx.example.test")
+    monkeypatch.setattr(settings, "sip_allowed_agent_extensions", "agent1001")
+    try:
+        result = await FreeSwitchESL().originate_click_to_call(
+            "+48500100200", "+48600100200", "agent1001", "pl_carrier"
+        )
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert result.startswith("FS-CALL-")
+    assert len(captured) == 1
+    assert "gateway_verified_cli=true" in captured[0]
+    assert "origination_caller_id_number=+48500100200" in captured[0]
+    assert "effective_caller_id_number=+48500100200" in captured[0]
+    assert "user/agent1001@pbx.example.test" in captured[0]
+    assert "&bridge(sofia/gateway/pl_carrier/+48600100200)" in captured[0]
+    assert "absolute_codec_string='PCMA,PCMU'" in captured[0]
+    assert "sip_h_P-Asserted-Identity" not in captured[0]
