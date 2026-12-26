@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from .config import settings
 from .db import SessionLocal
+from .dlr_state import aggregate_dlr_states
 from .security import SecurityError, sign_webhook_payload, validate_webhook_url
 from .sms_queue import reconcile_stale_sms_jobs
 from .ws_manager import ws_manager
@@ -118,56 +119,58 @@ async def dlr_health_sweeper_once() -> dict[str, int]:
                     SET dlr_state = 'EXPIRED', done_at = now()
                     WHERE dlr_state = 'ENROUTE'
                       AND submitted_at < now() - make_interval(hours => :hours)
-                    RETURNING id
+                    RETURNING message_id
                 """),
                 {"hours": settings.dlr_expiry_hours},
             )
-            expired_segments = len(expired_result.fetchall())
-
-            aggregate_result = await session.execute(
-                text("""
-                    UPDATE sms_messages m
-                    SET agg_status = CASE
-                        WHEN EXISTS (
-                            SELECT 1 FROM sms_parts_dlr d
-                            WHERE d.message_id = m.id
-                              AND d.dlr_state IN ('UNDELIV', 'REJECTD')
-                        ) OR (
-                            EXISTS (
-                                SELECT 1 FROM sms_parts_dlr d
-                                WHERE d.message_id = m.id AND d.dlr_state = 'EXPIRED'
-                            ) AND EXISTS (
-                                SELECT 1 FROM sms_parts_dlr d
-                                WHERE d.message_id = m.id AND d.dlr_state = 'DELIVRD'
-                            )
-                        ) THEN 'PARTIAL'
-                        WHEN EXISTS (
-                            SELECT 1 FROM sms_parts_dlr d
-                            WHERE d.message_id = m.id AND d.dlr_state = 'EXPIRED'
-                        ) THEN 'EXPIRED'
-                        ELSE 'ENROUTE'
-                    END,
-                    finalized_at = CASE
-                        WHEN EXISTS (
-                            SELECT 1 FROM sms_parts_dlr d
-                            WHERE d.message_id = m.id AND d.dlr_state IN ('EXPIRED', 'UNDELIV', 'REJECTD')
-                        ) THEN now()
-                        ELSE m.finalized_at
-                    END
-                    WHERE m.agg_status = 'ENROUTE'
-                      AND EXISTS (
-                          SELECT 1 FROM sms_parts_dlr d
-                          WHERE d.message_id = m.id AND d.dlr_state = 'EXPIRED'
-                      )
-                    RETURNING m.id, m.tenant_id, m.agg_status
-                """)
+            expired_rows = expired_result.mappings().all()
+            expired_segments = len(expired_rows)
+            affected_message_ids = sorted(
+                {str(row["message_id"]) for row in expired_rows}
             )
-            for row in aggregate_result.mappings().all():
+
+            for message_id in affected_message_ids:
+                # Match callback lock order: part rows first, then the logical
+                # SMS row, then a fresh read of every part state.
+                await session.execute(
+                    text("""
+                        SELECT id FROM sms_messages
+                        WHERE id = CAST(:message_id AS uuid)
+                        FOR UPDATE
+                    """),
+                    {"message_id": message_id},
+                )
+                part_states = (await session.execute(
+                    text("""
+                        SELECT dlr_state
+                        FROM sms_parts_dlr
+                        WHERE message_id = CAST(:message_id AS uuid)
+                        ORDER BY part_seq
+                    """),
+                    {"message_id": message_id},
+                )).scalars().all()
+                aggregate = aggregate_dlr_states(part_states)
+                row = (await session.execute(
+                    text("""
+                        UPDATE sms_messages
+                        SET agg_status = :agg_status,
+                            finalized_at = CASE
+                                WHEN :agg_status IN ('DELIVRD', 'PARTIAL', 'UNDELIV', 'EXPIRED', 'FAILED')
+                                THEN COALESCE(finalized_at, now())
+                                ELSE finalized_at
+                            END
+                        WHERE id = CAST(:message_id AS uuid)
+                        RETURNING tenant_id, agg_status
+                    """),
+                    {"message_id": message_id, "agg_status": aggregate},
+                )).mappings().one()
+                tenant_id = str(row["tenant_id"])
                 status_events.append(
                     {
-                        "tenant_id": str(row["tenant_id"]),
-                        "message_id": str(row["id"]),
+                        "tenant_id": tenant_id,
+                        "message_id": message_id,
                         "agg_status": row["agg_status"],
+                        "dlr_status": "EXPIRED",
                     }
                 )
                 await session.execute(
@@ -182,10 +185,10 @@ async def dlr_health_sweeper_once() -> dict[str, int]:
                           AND o.webhook_url IS NOT NULL
                     """),
                     {
-                        "message_id": str(row["id"]),
+                        "message_id": message_id,
                         "payload": json.dumps(
                             {
-                                "message_id": str(row["id"]),
+                                "message_id": message_id,
                                 "status": row["agg_status"],
                                 "dlr_status": "EXPIRED",
                             }
