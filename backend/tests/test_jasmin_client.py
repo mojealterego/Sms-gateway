@@ -1,6 +1,3 @@
-import json
-import uuid
-
 import httpx
 import pytest
 from pydantic import SecretStr
@@ -46,7 +43,7 @@ async def test_http_submission_sends_coding_dlr_level_and_correlation_tag(monkey
 
     def handler(request):
         captured["url"] = str(request.url)
-        captured["payload"] = dict(request.content.decode().split("&"))
+        captured["payload"] = request.content.decode()
         return httpx.Response(200, text='Success "jasmin-message-123"')
 
     transport = httpx.MockTransport(handler)
@@ -58,15 +55,12 @@ async def test_http_submission_sends_coding_dlr_level_and_correlation_tag(monkey
 
     assert ids == ["jasmin-message-123"]
     assert captured["url"] == "https://jasmin.example/send"
-    assert "coding=8" in request_body(captured["payload"])
-    assert "dlr-level=3" in request_body(captured["payload"])
-    assert f"tags={MESSAGE_UUID}" in request_body(captured["payload"])
-    assert "password=test-password" in request_body(captured["payload"])
-
-
-def request_body(payload):
-    from urllib.parse import parse_qs, urlencode
-    return urlencode({key: value for key, value in parse_qs("&".join(payload)).items()})
+    from urllib.parse import parse_qs
+    form = parse_qs(captured["payload"])
+    assert form["coding"] == ["8"]
+    assert form["dlr-level"] == ["3"]
+    assert form["tags"] == [MESSAGE_UUID]
+    assert form["password"] == ["test-password"]
 
 
 @pytest.mark.asyncio
