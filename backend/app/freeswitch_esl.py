@@ -194,7 +194,7 @@ class FreeSwitchESL:
             "origination_caller_id_number=" + caller + ","
             "effective_caller_id_number=" + caller + ","
             "sip_cid_type=pid,"
-            "absolute_codec_string=PCMA,PCMU,"
+            "absolute_codec_string='PCMA,PCMU',"
             "hangup_after_bridge=true,"
             "export_vars=\'" + exported_vars + "\'"
         )
