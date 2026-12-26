@@ -98,3 +98,62 @@ def test_ephemeral_sip_rejects_invalid_agent(agent_id):
 def test_ephemeral_sip_rejects_invalid_ttl():
     with pytest.raises(SecurityError):
         generate_ephemeral_sip_password("agent-1", 1)
+
+
+class FakeRedis:
+    def __init__(self, results=None, fail=False):
+        self.results = list(results or [])
+        self.calls = []
+        self.fail = fail
+
+    async def eval(self, script, numkeys, *args):
+        self.calls.append((script, numkeys, args))
+        if self.fail:
+            raise OSError("redis unavailable")
+        return self.results.pop(0)
+
+
+@pytest.mark.asyncio
+async def test_sms_anti_fraud_limits_reserve_ip_recipient_and_spend(monkeypatch):
+    from app import db
+    from app.security import enforce_sms_rate_limits
+
+    client = FakeRedis([1, 1, 110000])
+    monkeypatch.setattr(db, "get_redis", lambda: client)
+    monkeypatch.setattr(settings, "app_env", "test")
+    await enforce_sms_rate_limits("tenant-1", "203.0.113.10", "+48500100200", 1)
+    assert len(client.calls) == 3
+    assert "security:rl:ip:" in client.calls[0][2][0]
+    assert "security:rl:recipient:" in client.calls[1][2][0]
+    assert "security:spend:" in client.calls[2][2][0]
+
+
+@pytest.mark.asyncio
+async def test_sms_anti_fraud_blocks_when_daily_spend_cap_is_exceeded(monkeypatch):
+    from app import db
+    from app.security import enforce_sms_rate_limits
+
+    client = FakeRedis([1, 1, 0])
+    monkeypatch.setattr(db, "get_redis", lambda: client)
+    monkeypatch.setattr(settings, "app_env", "test")
+    with pytest.raises(SecurityError, match="Daily SMS spend cap"):
+        await enforce_sms_rate_limits("tenant-1", "203.0.113.10", "+48500100200", 1)
+
+
+@pytest.mark.asyncio
+async def test_sms_anti_fraud_fails_closed_when_redis_unavailable_in_production(monkeypatch):
+    from app import db
+    from app.security import enforce_sms_rate_limits
+
+    monkeypatch.setattr(db, "get_redis", lambda: FakeRedis(fail=True))
+    monkeypatch.setattr(settings, "app_env", "production")
+    with pytest.raises(SecurityError, match="anti-fraud service unavailable"):
+        await enforce_sms_rate_limits("tenant-1", "203.0.113.10", "+48500100200", 1)
+
+
+@pytest.mark.asyncio
+async def test_sms_anti_fraud_rejects_invalid_parts_count():
+    from app.security import enforce_sms_rate_limits
+
+    with pytest.raises(SecurityError):
+        await enforce_sms_rate_limits("tenant-1", "203.0.113.10", "+48500100200", 0)
