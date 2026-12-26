@@ -104,7 +104,7 @@ Zgoda jest zapisywana per cel (\`MARKETING\`, \`SERVICE\`, \`VOICE_RECORDING\`).
 
 ## Frontend Docker
 
-Domyślny target `runtime` buduje aplikację przez Node 26 i publikuje wyłącznie statyczny bundle w nieuprzywilejowanym Nginx na porcie 8080. `VITE_API_BASE_URL` jest wstrzykiwany podczas budowania — musi być osiągalnym adresem API z przeglądarki użytkownika, a nie nazwą usługi Compose typu `http://backend:8000`. Obraz runtime nie zawiera Node ani npm, działa jako UID/GID 101, ma read-only root filesystem oraz tymczasowy zapis wyłącznie w `/tmp`. Healthcheck jest dostępny pod `/healthz`.
+Domyślny target `runtime` buduje aplikację przez Node 26 i publikuje wyłącznie statyczny bundle w nieuprzywilejowanym Nginx na porcie 8080. `VITE_API_BASE_URL` jest wstrzykiwany podczas budowania — musi być osiągalnym adresem API z przeglądarki użytkownika, a nie nazwą usługi Compose typu `http://backend:8000`. W publicznym wdrożeniu użyj adresu HTTPS, aby uniknąć blokady mixed content; zmiana tej wartości wymaga ponownego zbudowania obrazu. Obraz runtime nie zawiera Node ani npm, działa jako UID/GID 101, ma read-only root filesystem oraz tymczasowy zapis wyłącznie w `/tmp`. Healthcheck jest dostępny pod `/healthz`.
 
 Target developerski zachowuje Vite na porcie 5173:
 
