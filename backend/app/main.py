@@ -127,7 +127,7 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
                 if old["response_json"]:
                     return dict(old["response_json"])
                 raise HTTPException(409,"Original request is still in progress")
-            sender=await select_sender(db,tenant,payload.to,payload.pool_strategy,payload.pinned_number_id)
+            sender=await select_sender(db,tenant,payload.to,payload.pool_strategy,payload.pinned_number_id,parts_count=calculated["parts_count"])
             await db.execute(text("""
               INSERT INTO sms_messages(id,tenant_id,thread_id,direction,number_id,remote_e164,body,encoding,parts_count,agg_status)
               VALUES(:id,:tenant,:thread,'MT',:number,:recipient,:body,:encoding,:parts,'QUEUED')
