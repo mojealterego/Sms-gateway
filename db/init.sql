@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS number_pool (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id),
     e164_number VARCHAR(16) NOT NULL UNIQUE
-        CHECK (e164_number ~ '^\\+48[1-9][0-9]{8}$'),
+        CHECK (e164_number ~ '^\+48[1-9][0-9]{8}$'),
     carrier_id VARCHAR(32) NOT NULL,
     smpp_cid VARCHAR(64),
     sip_trunk_id VARCHAR(64),
@@ -49,7 +49,7 @@ CREATE INDEX IF NOT EXISTS ix_number_pool_eligible
 CREATE TABLE IF NOT EXISTS sticky_sender_routes (
     tenant_id UUID NOT NULL REFERENCES tenants(id),
     recipient_e164 VARCHAR(16) NOT NULL
-        CHECK (recipient_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+        CHECK (recipient_e164 ~ '^\+48[1-9][0-9]{8}$'),
     number_id UUID NOT NULL REFERENCES number_pool(id),
     assigned_agent UUID,
     last_activity TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS consent_registry (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id),
     recipient_e164 VARCHAR(16) NOT NULL
-        CHECK (recipient_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+        CHECK (recipient_e164 ~ '^\+48[1-9][0-9]{8}$'),
     purpose VARCHAR(24) NOT NULL
         CHECK (purpose IN ('MARKETING', 'SERVICE', 'VOICE_RECORDING')),
     status VARCHAR(16) NOT NULL
@@ -93,7 +93,7 @@ CREATE INDEX IF NOT EXISTS ix_consent_active_lookup
 CREATE TABLE IF NOT EXISTS opt_outs (
     tenant_id UUID NOT NULL REFERENCES tenants(id),
     recipient_e164 VARCHAR(16) NOT NULL
-        CHECK (recipient_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+        CHECK (recipient_e164 ~ '^\+48[1-9][0-9]{8}$'),
     source VARCHAR(24) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, recipient_e164)
@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS sms_messages (
     direction VARCHAR(2) NOT NULL CHECK (direction IN ('MT', 'MO')),
     number_id UUID NOT NULL REFERENCES number_pool(id),
     remote_e164 VARCHAR(16) NOT NULL
-        CHECK (remote_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+        CHECK (remote_e164 ~ '^\+48[1-9][0-9]{8}$'),
     body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 6120),
     encoding VARCHAR(8) NOT NULL CHECK (encoding IN ('GSM7', 'UCS2')),
     parts_count SMALLINT NOT NULL DEFAULT 1
@@ -171,9 +171,9 @@ CREATE TABLE IF NOT EXISTS voice_cdrs (
     direction VARCHAR(8) NOT NULL
         CHECK (direction IN ('OUTBOUND', 'INBOUND')),
     caller_e164 VARCHAR(16) NOT NULL
-        CHECK (caller_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+        CHECK (caller_e164 ~ '^\+48[1-9][0-9]{8}$'),
     callee_e164 VARCHAR(16) NOT NULL
-        CHECK (callee_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+        CHECK (callee_e164 ~ '^\+48[1-9][0-9]{8}$'),
     sip_hangup_code SMALLINT CHECK (sip_hangup_code BETWEEN 100 AND 699),
     billsec INT NOT NULL DEFAULT 0 CHECK (billsec >= 0),
     recording_uri TEXT,
