@@ -612,7 +612,7 @@ export class ApiClient {
       throw new ApiClientError("Wprowadź klucz API operatora przed połączeniem WebSocket.", 401);
     }
 
-    const url = new URL("/v1/ws", this.wsBase + "/");
+    const url = new URL("v1/ws", this.wsBase + "/");
     url.searchParams.set("token", this.apiKey);
     return new WebSocket(url.toString());
   }
