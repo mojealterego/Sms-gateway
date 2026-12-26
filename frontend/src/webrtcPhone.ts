@@ -151,6 +151,14 @@ export class WebRtcPhone {
     if (this.connecting) {
       throw new Error("Rejestracja SIP jest już w toku.");
     }
+    if (this.pendingOutboundTarget) {
+      throw new Error(
+        "Softphone ma nierozstrzygnięte połączenie wychodzące. Sprawdź CDR i jawnie rozłącz softphone przed ponowną rejestracją.",
+      );
+    }
+    if (this.session && this.session.state !== SessionState.Terminated) {
+      throw new Error("Nie można ponownie rejestrować softphone podczas aktywnej sesji SIP.");
+    }
 
     validateToken(token);
     const uri = UserAgent.makeURI(token.sip_uri);
