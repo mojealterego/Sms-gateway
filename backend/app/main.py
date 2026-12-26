@@ -23,7 +23,7 @@ from .jasmin_client import JasminClient,JasminError
 from .jasmin_dlr import JasminDlrError,parse_native_dlr
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
-from .schemas import (ConsentCreate,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
+from .schemas import (ConsentCreate,ConsentWithdrawalRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
 from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
 from .sms_utils import calculate_segments,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
@@ -387,19 +387,108 @@ async def get_thread_messages(
 
 
 @app.post("/v1/consents")
-async def create_consent(payload:ConsentCreate,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
+async def create_consent(
+    payload:ConsentCreate,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
     if payload.purpose not in {"MARKETING","SERVICE","VOICE_RECORDING"}:
         raise HTTPException(422,"Unsupported consent purpose")
-    await db.execute(text("""
-      INSERT INTO consent_registry(tenant_id,recipient_e164,purpose,status,legal_basis,source,evidence_reference)
-      VALUES(:tenant,:recipient,:purpose,'ACTIVE',:basis,:source,:evidence)
-      ON CONFLICT(tenant_id,recipient_e164,purpose) DO UPDATE SET status='ACTIVE',
-       legal_basis=EXCLUDED.legal_basis,source=EXCLUDED.source,evidence_reference=EXCLUDED.evidence_reference,
-       granted_at=now(),withdrawn_at=NULL
-    """),{"tenant":tenant,"recipient":payload.recipient_e164,"purpose":payload.purpose,
-          "basis":payload.legal_basis,"source":payload.source,"evidence":payload.evidence_reference})
-    await db.commit()
-    return {"status":"ACTIVE","recipient":payload.recipient_e164,"purpose":payload.purpose}
+    async with db.begin():
+        await db.execute(text("""
+          INSERT INTO consent_registry(
+            tenant_id,recipient_e164,purpose,status,legal_basis,source,
+            evidence_reference,withdrawn_at,withdrawn_source,
+            withdrawal_evidence_reference
+          )
+          VALUES(
+            CAST(:tenant AS uuid),:recipient,:purpose,'ACTIVE',:basis,
+            :source,:evidence,NULL,NULL,NULL
+          )
+          ON CONFLICT(tenant_id,recipient_e164,purpose)
+          DO UPDATE SET
+            status='ACTIVE',
+            legal_basis=EXCLUDED.legal_basis,
+            source=EXCLUDED.source,
+            evidence_reference=EXCLUDED.evidence_reference,
+            granted_at=now(),
+            withdrawn_at=NULL,
+            withdrawn_source=NULL,
+            withdrawal_evidence_reference=NULL
+        """),{
+            "tenant":tenant,
+            "recipient":payload.recipient_e164,
+            "purpose":payload.purpose,
+            "basis":payload.legal_basis,
+            "source":payload.source,
+            "evidence":payload.evidence_reference,
+        })
+        if payload.purpose=="MARKETING":
+            # A fresh, evidenced marketing consent can explicitly clear a prior STOP
+            # suppression; merely changing status without evidence cannot.
+            await db.execute(text("""
+              DELETE FROM opt_outs
+              WHERE tenant_id=CAST(:tenant AS uuid)
+                AND recipient_e164=:recipient
+            """),{"tenant":tenant,"recipient":payload.recipient_e164})
+    return {
+        "status":"ACTIVE",
+        "recipient":payload.recipient_e164,
+        "purpose":payload.purpose,
+    }
+
+
+@app.post("/v1/consents/withdraw")
+async def withdraw_consent(
+    payload:ConsentWithdrawalRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    already_withdrawn=False
+    async with db.begin():
+        updated=(await db.execute(text("""
+          UPDATE consent_registry
+          SET status='WITHDRAWN',
+              withdrawn_at=COALESCE(withdrawn_at,now()),
+              withdrawn_source=COALESCE(withdrawn_source,:source),
+              withdrawal_evidence_reference=COALESCE(
+                withdrawal_evidence_reference,:evidence
+              )
+          WHERE tenant_id=CAST(:tenant AS uuid)
+            AND recipient_e164=:recipient
+            AND purpose=:purpose
+            AND status='ACTIVE'
+          RETURNING id
+        """),{
+            "tenant":tenant,
+            "recipient":payload.recipient_e164,
+            "purpose":payload.purpose,
+            "source":payload.source,
+            "evidence":payload.evidence_reference,
+        })).first()
+        if updated is None:
+            current=(await db.execute(text("""
+              SELECT status
+              FROM consent_registry
+              WHERE tenant_id=CAST(:tenant AS uuid)
+                AND recipient_e164=:recipient
+                AND purpose=:purpose
+            """),{
+                "tenant":tenant,
+                "recipient":payload.recipient_e164,
+                "purpose":payload.purpose,
+            })).scalar_one_or_none()
+            if current is None:
+                raise HTTPException(404,"Consent record not found")
+            already_withdrawn=True
+    return {
+        "status":"WITHDRAWN",
+        "recipient":payload.recipient_e164,
+        "purpose":payload.purpose,
+        "already_withdrawn":already_withdrawn,
+    }
+
+
 
 @app.get("/v1/numbers",response_model=list[NumberPoolOut])
 async def list_numbers(tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
@@ -815,7 +904,9 @@ async def _ingest_mo_message(
                 """),{"tenant":tenant,"recipient":sender})
                 await db.execute(text("""
                   UPDATE consent_registry
-                  SET status='WITHDRAWN',withdrawn_at=COALESCE(withdrawn_at,now())
+                  SET status='WITHDRAWN',
+                      withdrawn_at=COALESCE(withdrawn_at,now()),
+                      withdrawn_source=COALESCE(withdrawn_source,'SMS_STOP')
                   WHERE tenant_id=CAST(:tenant AS uuid)
                     AND recipient_e164=:recipient
                     AND purpose='MARKETING'
