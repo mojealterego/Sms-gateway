@@ -1,6 +1,6 @@
 import hashlib,hmac,ipaddress,secrets,socket,time
 from urllib.parse import urlparse
-from redis.asyncio import Redis
+from typing import Any
 from .config import settings
 
 class SecurityError(ValueError):
@@ -36,7 +36,7 @@ class SlidingWindowLimiter:
     redis.call('EXPIRE',KEYS[1],tonumber(ARGV[2])+2)
     return 1
     """
-    def __init__(self,redis:Redis|None):
+    def __init__(self,redis:Any|None):
         self.redis=redis
         self.local_hits:dict[str,list[float]]={}
 

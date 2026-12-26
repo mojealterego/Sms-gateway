@@ -23,7 +23,8 @@ class FreeSwitchESL:
             auth=await asyncio.wait_for(reader.readuntil(b"\n\n"),timeout=3)
             if b"+OK" not in auth:
                 raise FreeSwitchError("ESL authentication failed")
-            command=("api originate {origination_caller_id_number="+caller+
+            call_uuid=uuid.uuid4()
+            command=("api originate {origination_uuid="+str(call_uuid)+",origination_caller_id_number="+caller+
                      ",sip_h_P-Asserted-Identity=<sip:"+caller+"@telco-gateway.local>}"+
                      "sofia/gateway/pl-mobile-primary/"+callee+" &park()\n\n")
             writer.write(command.encode())
@@ -31,7 +32,7 @@ class FreeSwitchESL:
             result=await asyncio.wait_for(reader.readuntil(b"\n\n"),timeout=8)
             if b"-ERR" in result:
                 raise FreeSwitchError("FreeSWITCH rejected call")
-            return "FS-CALL-"+uuid.uuid4().hex
+            return "FS-CALL-"+str(call_uuid)
         except (OSError,asyncio.TimeoutError,asyncio.IncompleteReadError) as exc:
             raise FreeSwitchError("FreeSWITCH ESL unavailable or timed out") from exc
         finally:
