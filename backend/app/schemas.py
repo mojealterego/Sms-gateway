@@ -183,6 +183,18 @@ class ConsentCreate(APIModel):
         return _validate_polish_number(value)
 
 
+class ConsentWithdrawalRequest(APIModel):
+    recipient_e164: str
+    purpose: Literal["MARKETING", "SERVICE", "VOICE_RECORDING"]
+    source: str = Field(min_length=2, max_length=80)
+    evidence_reference: str | None = Field(default=None, max_length=256)
+
+    @field_validator("recipient_e164")
+    @classmethod
+    def validate_recipient(cls, value: str) -> str:
+        return _validate_polish_number(value)
+
+
 class ConsentRequest(APIModel):
     recipient_e164: str
     channel: Literal["SMS", "VOICE"]
