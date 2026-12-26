@@ -129,6 +129,8 @@ export default function App() {
   const phoneRef = useRef<WebRtcPhone | null>(null);
   const mountedRef = useRef(false);
   const selectedRemoteRef = useRef(selectedRemote);
+  const loadAllRequestRef = useRef(0);
+  const threadRequestRef = useRef(0);
   const [phoneState, setPhoneState] = useState<PhoneState>("OFFLINE");
   const [voiceMode, setVoiceMode] = useState<"SIMULATOR" | "ESL" | null>(null);
   const [voiceAgentId, setVoiceAgentId] = useState("agent1001");
@@ -175,6 +177,7 @@ export default function App() {
       return;
     }
 
+    const requestId = ++loadAllRequestRef.current;
     if (!silent) {
       setLoadState("Loading");
     }
@@ -185,7 +188,7 @@ export default function App() {
       api.listCdrs(),
     ]);
 
-    if (!mountedRef.current) {
+    if (!mountedRef.current || requestId !== loadAllRequestRef.current) {
       return;
     }
 
@@ -229,8 +232,13 @@ export default function App() {
     silent = false,
   ): Promise<void> => {
     const normalized = normalizeRecipientForThread(remote);
+    const changedThread = selectedRemoteRef.current !== normalized;
+    const requestId = ++threadRequestRef.current;
     setSelectedRemote(normalized);
     selectedRemoteRef.current = normalized;
+    if (changedThread) {
+      setMessages([]);
+    }
 
     if (!apiKey || !normalized) {
       setMessages([]);
@@ -239,11 +247,20 @@ export default function App() {
 
     try {
       const result = await api.getMessages(normalized);
-      if (mountedRef.current) {
+      if (
+        mountedRef.current &&
+        requestId === threadRequestRef.current &&
+        selectedRemoteRef.current === normalized
+      ) {
         setMessages(result);
       }
     } catch (error) {
-      if (mountedRef.current && !silent) {
+      if (
+        mountedRef.current &&
+        requestId === threadRequestRef.current &&
+        selectedRemoteRef.current === normalized &&
+        !silent
+      ) {
         setNotice("Nie udało się pobrać wątku: " + getErrorMessage(error));
       }
     }
@@ -256,6 +273,20 @@ export default function App() {
       await loadThreadMessages(currentRemote, true);
     }
   }, [loadAll, loadThreadMessages]);
+
+  useEffect(() => {
+    loadAllRequestRef.current += 1;
+    threadRequestRef.current += 1;
+    selectedRemoteRef.current = "";
+    setSelectedRemote("");
+    setMessages([]);
+    setThreads([]);
+    setNumbers([]);
+    setCdrs([]);
+    setAllowedClips([]);
+    setSelectedClipId("");
+    setVoiceMode(null);
+  }, [apiKey]);
 
   useEffect(() => {
     void loadAll();
