@@ -201,7 +201,12 @@ def generate_turn_credentials(
     ttl_seconds: int | None = None,
 ) -> tuple[str, str]:
     """Generate coturn REST credentials using the shared-secret HMAC-SHA1 scheme."""
-    if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 64:
+    if (
+        not isinstance(agent_id, str)
+        or not agent_id
+        or len(agent_id) > 64
+        or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for char in agent_id)
+    ):
         raise SecurityError("Invalid TURN agent identifier")
     ttl = settings.turn_ttl_seconds if ttl_seconds is None else ttl_seconds
     if not isinstance(ttl, int) or isinstance(ttl, bool) or not 300 <= ttl <= 86400:
