@@ -3,8 +3,9 @@ import {
   RegistererState,
   SessionState,
   UserAgent,
+  Web,
 } from "sip.js";
-import type { Invitation, UserAgentOptions, Web } from "sip.js";
+import type { Invitation, UserAgentOptions } from "sip.js";
 import { ApiClientError } from "./api";
 import type { ApiClient, VoiceCallAccepted, WebRtcToken } from "./api";
 
