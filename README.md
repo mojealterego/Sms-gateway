@@ -74,6 +74,44 @@ Dla istniejącej bazy wykonaj backup i sprawdź, czy migracje 0002, 0003 i 0004 
 Nowa instalacja otrzymuje tabelę z \`db/init.sql\`. Backend wymaga \`RABBITMQ_URL\` i oczekuje na healthcheck RabbitMQ przed startem.
 
 
+
+## WebRTC softphone
+
+\`frontend/src/webrtcPhone.ts\` rejestruje agenta przez SIP.js 0.21.2 i odbiera sesje SIP/WebRTC. Konstruktor wymaga elementu audio, callbacków UI oraz instancji \`ApiClient\`:
+
+\`\`\`ts
+const api = new ApiClient(apiKey);
+const phone = new WebRtcPhone(
+  remoteAudioElement,
+  {
+    onStateChange: (state, info) => updatePhoneUi(state, info),
+    onIncomingCall: (caller) => showIncomingCall(caller),
+  },
+  api,
+);
+
+const token = await api.getWebRtcToken("agent1001");
+await phone.connect(token);
+\`\`\`
+
+Połączenie wychodzące jest zlecane przez \`POST /v1/voice/calls\`, a nie przez bezpośredni SIP INVITE z przeglądarki:
+
+\`\`\`ts
+await phone.call("+48600100200", token.allowed_clips[0].e164_number);
+// Po INVITE od FreeSWITCH użytkownik odbiera sesję:
+await phone.answer();
+\`\`\`
+
+Drugi argument \`call\` musi dokładnie odpowiadać numerowi z backendowego \`allowed_clips\`. Frontend przekazuje do API identyfikator tego DID; backend ponownie sprawdza jego własność i capability. Nie używamy nagłówka \`X-Verified-CLIP\` ani żadnego nagłówka SIP jako dowodu własności numeru. DTMF jest przesyłany przez RFC 4733, a wyciszenie dezaktywuje wyłącznie lokalne audio tracki.
+
+Softphone wymaga \`freeswitch_mode=esl\`, aktywnego SIP WebSocket przez WSS (wyjątek dla loopback w development) oraz nieprzeterminowanych poświadczeń SIP/TURN. W trybie symulatora połączenia SIP nie są zestawiane. Tokeny mają ograniczony TTL; po wygaśnięciu należy pobrać nowy token i ponownie zarejestrować agenta. Nagrywanie rozmów pozostaje wyłączone.
+
+Gdy backend przyjmie originate, ale SIP INVITE nie dotrze do agenta, klient czeka maksymalnie 45 sekund. Przed ponowieniem sprawdź CDR. Backend nie udostępnia jeszcze anulowania oczekującego originate, dlatego \`hangup()\` nie udaje, że potrafi anulować polecenie przed utworzeniem dialogu SIP.
+
+Testy softphone są w \`frontend/src/webrtcPhone.test.ts\`; \`npm test\` uruchamia je przez Vitest. Produkcyjny \`npm run build\` wymaga PASS typecheck i całego zestawu testów przed zbudowaniem statycznego bundla.
+
+**Ryzyko zależności:** projekt przypina SIP.js 0.21.2. Oficjalna lista wydań nadal wskazuje tę wersję jako najnowszą, ale maintainer w issue #1103 poinformował, że API SIP.js nie jest już aktywnie utrzymywane ani wspierane. Przed wdrożeniem produkcyjnym zaplanuj migrację do utrzymywanego stosu SIP/WebRTC albo kontrolowany fork i własne aktualizacje bezpieczeństwa.
+
 ## Voice CDR i wynik inicjacji
 
 Przed wywołaniem FreeSWITCH API zapisuje CDR ze stabilnym UUID oraz stanem \`ORIGINATING\`. Ten sam UUID jest przekazywany do ESL; po przyjęciu polecenia CDR przechodzi do \`ACCEPTED\`. To oznacza wyłącznie akceptację originate przez FreeSWITCH, nie odebranie połączenia. Definitywna odmowa jest oznaczana jako \`FAILED\`; timeout lub niejednoznaczny wynik pozostawia \`UNKNOWN\`, bez automatycznego ponowienia. Worker oznacza rekordy pozostawione w \`ORIGINATING\` dłużej niż pięć minut jako \`UNKNOWN\`. Pole \`sip_hangup_code\` pozostaje zarezerwowane dla faktycznego wyniku SIP, a nie błędów API.
@@ -120,7 +158,7 @@ docker compose build frontend
 docker compose up -d frontend
 ```
 
-Manifest `frontend/package.json` przypina bez zakresów semver React/React DOM 19.3.1, Vite 8.4.6, `@vitejs/plugin-react` 6.4.0, TypeScript 7.1.2 oraz odpowiadające typy React. `frontend/tsconfig.json` ustawia bazę ES2020, `moduleResolution: bundler`, `moduleDetection: force`, `vite/client` i ścisłą kontrolę typów, w tym wykrywanie nieużywanych zmiennych/parametrów oraz niespójnej wielkości liter w ścieżkach. Wymagany jest Node >=22.12; Docker używa Node 26. Skrypt `typecheck` uruchamia `tsc --noEmit`, a `build` wykonuje typecheck przed `vite build`. `preview` używa portu 4173; nie zastępuje produkcyjnego Nginx. Klient `frontend/src/api.ts` wysyła klucz podany przez użytkownika jako `Authorization: Bearer ...`; nie używa `VITE_API_KEY`, `X-API-Key` ani klientowego `TENANT_ID`. Tenant jest ustalany przez backend z konfiguracji API. Klucz nie jest częścią bundle; obecny panel przechowuje go w `sessionStorage` bieżącej karty. WebSocket łączy się z `/v1/ws?token=...`, zgodnie z kontraktem FastAPI; parametr `token` musi być redagowany także przez zewnętrzne reverse proxy i logi dostępu. Typ `GET /v1/sms/{message_id}` odzwierciedla kopertę `{message, parts}`. `frontend/package-lock.json` nadal nie występuje w repozytorium, więc obraz wykonuje `npm install`. Wersje bezpośrednich zależności są przypięte, ale zależności przechodnie nie są jeszcze w pełni powtarzalne. Lockfile musi zostać wygenerowany przez `npm install --package-lock-only` w środowisku z dostępem do npm registry, zweryfikowany, a następnie build powinien przejść na `npm ci`.
+Manifest `frontend/package.json` przypina bez zakresów semver React/React DOM 19.3.1, Vite 8.4.6, `@vitejs/plugin-react` 6.4.0, TypeScript 7.1.2 oraz odpowiadające typy React. `frontend/tsconfig.json` ustawia bazę ES2020, `moduleResolution: bundler`, `moduleDetection: force`, `vite/client` i ścisłą kontrolę typów, w tym wykrywanie nieużywanych zmiennych/parametrów oraz niespójnej wielkości liter w ścieżkach. Wymagany jest Node >=22.12; Docker używa Node 26. Skrypt `typecheck` uruchamia `tsc --noEmit`, `test` uruchamia Vitest, a `build` wykonuje typecheck, wszystkie testy jednostkowe i dopiero potem `vite build`. `preview` używa portu 4173; nie zastępuje produkcyjnego Nginx. Klient `frontend/src/api.ts` wysyła klucz podany przez użytkownika jako `Authorization: Bearer ...`; nie używa `VITE_API_KEY`, `X-API-Key` ani klientowego `TENANT_ID`. Tenant jest ustalany przez backend z konfiguracji API. Klucz nie jest częścią bundle; obecny panel przechowuje go w `sessionStorage` bieżącej karty. WebSocket łączy się z `/v1/ws?token=...`, zgodnie z kontraktem FastAPI; parametr `token` musi być redagowany także przez zewnętrzne reverse proxy i logi dostępu. Typ `GET /v1/sms/{message_id}` odzwierciedla kopertę `{message, parts}`. `frontend/package-lock.json` nadal nie występuje w repozytorium, więc obraz wykonuje `npm install`. Wersje bezpośrednich zależności są przypięte, ale zależności przechodnie nie są jeszcze w pełni powtarzalne. Lockfile musi zostać wygenerowany przez `npm install --package-lock-only` w środowisku z dostępem do npm registry, zweryfikowany, a następnie build powinien przejść na `npm ci`.
 
 ## Kontrakty
 
