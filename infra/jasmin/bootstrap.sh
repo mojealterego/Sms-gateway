@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 # Run manually after Jasmin is healthy:
-# docker compose exec jasmin /usr/local/bin/bootstrap-jasmin.sh
+# docker compose exec jasmin bash /usr/local/bin/bootstrap-jasmin.sh
 #
 # This script is idempotent for resources it owns. It refuses to overwrite
 # conflicting route orders or HTTP connectors and never prints credentials.
