@@ -39,7 +39,7 @@ async def select_sender(session:AsyncSession,tenant:str,recipient:str,strategy:P
                  AND s.created_at>=date_trunc('day',now()))<n.daily_sms_cap
           ORDER BY (SELECT count(*) FROM sms_messages s WHERE s.number_id=n.id
                     AND s.created_at>=date_trunc('day',now())),n.last_assigned_at NULLS FIRST,n.created_at
-          FOR UPDATE SKIP LOCKED LIMIT 1
+          LIMIT 1 FOR UPDATE SKIP LOCKED
         """),{"t":tenant,"ex":exclude_id})).mappings().first()
     if not row:
         raise LookupError("No active verified SMS-capable number available")

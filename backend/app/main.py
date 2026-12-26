@@ -113,12 +113,6 @@ async def send_sms(payload:SendSmsRequest,tenant:str=Depends(require_api_key),
         raise HTTPException(403,"Recipient has opted out")
     await db.commit()
 
-    try:
-        await limiter.check(tenant+":"+payload.to)
-        await budget.reserve(tenant,calculated["parts_count"])
-    except SecurityError as exc:
-        raise HTTPException(429,str(exc)) from exc
-
     message_id=str(uuid.uuid4())
     thread_id=str(uuid.uuid5(uuid.NAMESPACE_URL,tenant+":"+payload.to))
     try:
@@ -150,6 +144,15 @@ async def send_sms(payload:SendSmsRequest,tenant:str=Depends(require_api_key),
         raise
     except LookupError as exc:
         raise HTTPException(503,str(exc)) from exc
+
+    try:
+        await limiter.check(tenant+":"+payload.to)
+        await budget.reserve(tenant,calculated["parts_count"])
+    except SecurityError as exc:
+        async with db.begin():
+            await db.execute(text("UPDATE sms_messages SET agg_status='FAILED',finalized_at=now() WHERE id=:id"),{"id":message_id})
+            await db.execute(text("UPDATE api_idempotency SET status='FAILED' WHERE tenant_id=:tenant AND idempotency_key=:key"),{"tenant":tenant,"key":idem})
+        raise HTTPException(429,str(exc)) from exc
 
     try:
         provider_ids=await jasmin.send_sms(payload.to,sender["e164_number"],calculated["text"],calculated["parts_count"])
