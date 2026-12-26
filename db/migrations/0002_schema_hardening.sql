@@ -1,6 +1,6 @@
 -- Migration 0002: align the existing database with the hardened init schema.
 -- Safe to re-run. Apply with:
---   docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" < db/migrations/0002_schema_hardening.sql
+--   docker compose exec -T postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0002_schema_hardening.sql
 -- Take and verify a database backup before applying to production.
 
 BEGIN;
