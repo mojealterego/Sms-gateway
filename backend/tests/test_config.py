@@ -76,6 +76,13 @@ def _valid_production_settings():
         "jasmin_http_url": "https://jasmin.example",
         "jasmin_dlr_url": "https://gateway.example/internal/jasmin/native-dlr",
         "sip_wss_url": "wss://sip.example",
+        "sip_domain": "sip.example",
+        "sip_allowed_origin": "https://app.example",
+        "pl_sip_realm": "sip.operator.example",
+        "pl_sip_proxy": "sip.operator.example",
+        "pl_sip_username": "account123",
+        "pl_sip_password": "P" * 32,
+        "public_ip": "8.8.8.8",
         "turn_host": "turn.example",
     }
 
@@ -94,3 +101,41 @@ def test_production_settings_accept_unique_non_guest_rabbitmq_credentials():
 
     settings = Settings(_env_file=None, **_valid_production_settings())
     assert settings.rabbitmq_url.startswith("amqps://sms-worker:")
+
+
+def test_production_esl_requires_sip_trunk_credentials_and_browser_origin():
+    from pydantic import ValidationError
+    from app.config import Settings
+
+    values = _valid_production_settings()
+    values.update({
+        "freeswitch_mode": "esl",
+        "freeswitch_host": "freeswitch",
+    })
+    settings = Settings(_env_file=None, **values)
+    assert settings.pl_sip_transport == "tls"
+    assert settings.sip_allowed_origin == "https://app.example"
+
+    for field in ("pl_sip_realm", "pl_sip_proxy", "pl_sip_username", "pl_sip_password", "sip_allowed_origin", "public_ip"):
+        invalid = dict(values)
+        invalid[field] = ""
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **invalid)
+
+
+def test_production_sip_wss_host_must_match_sip_domain():
+    from pydantic import ValidationError
+    from app.config import Settings
+
+    values = _valid_production_settings()
+    values["sip_wss_url"] = "wss://another.example"
+    with pytest.raises(ValidationError, match="SIP_WSS_URL hostname"):
+        Settings(_env_file=None, **values)
+
+
+def test_public_ip_rejects_private_or_reserved_ranges():
+    from pydantic import ValidationError
+    from app.config import Settings
+
+    with pytest.raises(ValidationError, match="globally routable"):
+        Settings(_env_file=None, public_ip="192.168.1.10")
