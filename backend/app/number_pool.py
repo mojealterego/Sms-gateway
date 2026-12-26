@@ -418,6 +418,14 @@ async def rotate_pool_number(
         exclude_id=old_number_id,
         pinned_id=new_number_id,
     )
+    if replacement is None and new_number_id is None:
+        replacement = await _candidate(
+            session,
+            tenant_id,
+            parts_count=1,
+            exclude_id=old_number_id,
+            skip_locked=False,
+        )
     if replacement is None:
         raise LookupError("No other active verified SMS-capable number has daily capacity")
 
