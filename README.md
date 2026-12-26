@@ -61,11 +61,13 @@ API zwraca \`status=QUEUED\`. Aktualny stan należy odczytywać przez \`GET /v1/
 
 Worker zapisuje stan \`PROCESSING\` przed wywołaniem Jasmin. To świadomy wybór bezpieczeństwa: po niejednoznacznym timeout/awarii nie ponawia automatycznie wysyłki, bo API Jasmin nie zapewnia tu potwierdzonej idempotencji dostawcy. Wynik może zostać oznaczony jako \`UNKNOWN\` i wymagać sprawdzenia po stronie operatora. Awaria po przyjęciu SMS przez Jasmin, ale przed zatwierdzeniem identyfikatora DLR w PostgreSQL, również jest traktowana jako niejednoznaczna — bez automatycznego duplikowania SMS.
 
-Dla istniejącej bazy wykonaj backup i sprawdź, czy migracje 0002, 0003 i 0004 zostały już zastosowane. Brakujące migracje uruchom w kolejności numerów; następnie zastosuj 0005 (outbox asynchronicznej wysyłki) i 0006 (dowody wycofania zgód):
+Dla istniejącej bazy wykonaj backup i sprawdź, czy migracje 0002, 0003 i 0004 zostały już zastosowane. Brakujące migracje uruchom w kolejności numerów; następnie zastosuj 0005 (outbox), 0006 (dowody wycofania zgód) i 0007 (niezmienna historia zgód):
 
     docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0005_sms_outbound_outbox.sql
 
     docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0006_consent_withdrawal_evidence.sql
+
+    docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0007_consent_event_history.sql
 
 Nowa instalacja otrzymuje tabelę z \`db/init.sql\`. Backend wymaga \`RABBITMQ_URL\` i oczekuje na healthcheck RabbitMQ przed startem.
 
@@ -108,6 +110,7 @@ Zgoda jest zapisywana per cel (\`MARKETING\`, \`SERVICE\`, \`VOICE_RECORDING\`).
 - POST /v1/numbers/{number_id}/rotate — rotacja Sticky Sender.
 - POST /v1/consents — zapis lub odnowienie dowodu zgody.
 - POST /v1/consents/withdraw — wycofanie zgody dla konkretnego celu z zachowaniem dowodu.
+- GET /v1/consents/{recipient_e164}/history — niezmienna historia zdarzeń udzielenia i wycofania zgody.
 - POST /v1/voice/webrtc-token — krótkotrwałe tokeny SIP/TURN.
 - POST /v1/voice/calls — inicjacja połączenia przez adapter FreeSWITCH.
 
