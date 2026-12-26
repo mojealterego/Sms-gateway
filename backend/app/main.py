@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import reveal_secret,settings
 from .db import SessionLocal,close_resources,get_db,get_redis,init_resources
+from .dlr_state import resolve_dlr_transition
 from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .jasmin_dlr import JasminDlrError,parse_native_dlr
@@ -362,7 +363,6 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
         raise HTTPException(422,"Invalid DLR payload") from exc
 
     incoming_status=jasmin.canonical_status(payload.message_status)
-    final_statuses={"DELIVRD","UNDELIV","EXPIRED","REJECTD","FAILED"}
     async with SessionLocal() as db:
         async with db.begin():
             previous=(await db.execute(text("""
@@ -375,11 +375,7 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
                 return {"ack":"unknown_message"}
 
             previous_status=previous["dlr_state"]
-            effective_status=(
-                previous_status
-                if previous_status in final_statuses and incoming_status not in final_statuses
-                else incoming_status
-            )
+            effective_status=resolve_dlr_transition(previous_status,incoming_status)
             await db.execute(text("""
               UPDATE sms_parts_dlr
               SET dlr_state=:status,
@@ -438,7 +434,6 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
         raise HTTPException(422, "Invalid Jasmin DLR callback") from exc
 
     incoming_status = jasmin.canonical_status(payload.status)
-    final_statuses = {"DELIVRD", "UNDELIV", "EXPIRED", "REJECTD", "FAILED"}
     tenant = None
     message_id = None
     effective_status = incoming_status
@@ -454,11 +449,7 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
 
             if previous:
                 previous_status = previous["dlr_state"]
-                effective_status = (
-                    previous_status
-                    if previous_status in final_statuses and incoming_status not in final_statuses
-                    else incoming_status
-                )
+                effective_status = resolve_dlr_transition(previous_status, incoming_status)
                 message_id = str(previous["message_id"])
                 await db.execute(text("""
                   UPDATE sms_parts_dlr
