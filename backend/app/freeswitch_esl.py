@@ -2,7 +2,7 @@ import asyncio
 import re
 import uuid
 
-from .config import settings
+from .config import reveal_secret,settings
 
 
 PL_E164 = re.compile(r"^\+48[1-9][0-9]{8}$")
@@ -32,7 +32,7 @@ class FreeSwitchESL:
         if settings.freeswitch_mode == "simulator":
             return "SIM-CALL-" + str(uuid.uuid4())
 
-        password = settings.freeswitch_password
+        password = reveal_secret(settings.freeswitch_password)
         if not password:
             raise FreeSwitchError("FreeSWITCH ESL password missing")
         if "\r" in password or "\n" in password:
