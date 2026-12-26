@@ -72,6 +72,7 @@ def _valid_production_settings():
         "sip_jwt_secret": "C" * 40,
         "turn_shared_secret": "D" * 40,
         "jasmin_dlr_token": "E" * 40,
+        "jasmin_mo_token": "F" * 40,
         "jasmin_http_url": "https://jasmin.example",
         "jasmin_dlr_url": "https://gateway.example/internal/jasmin/native-dlr",
         "sip_wss_url": "wss://sip.example",
