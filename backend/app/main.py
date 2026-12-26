@@ -420,6 +420,8 @@ async def voice_call(payload:VoiceCallRequest,tenant:str=Depends(require_api_key
     number=await verify_clip_ownership(db,tenant,payload.from_number_id)
     if payload.record:
         raise HTTPException(409,"Call recording is disabled until consent, participant notice, access control and retention are implemented")
+    if payload.agent_ext not in settings.sip_allowed_agent_extensions_list:
+        raise HTTPException(403,"SIP agent extension is not authorized for this gateway")
     if not number.get("sip_trunk_id"):
         raise HTTPException(503,"Verified voice number has no configured SIP trunk")
     await db.commit()
