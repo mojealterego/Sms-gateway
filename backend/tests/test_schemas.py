@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from app.schemas import (
     ConsentCreate,
+    ConsentWithdrawalRequest,
     JasminMo,
     InboundRouteRequest,
     MockMoSimulateRequest,
@@ -196,3 +197,26 @@ def test_number_pool_output_allows_unconfigured_operator_endpoints():
     )
     assert item.smpp_cid is None
     assert item.sip_trunk_id is None
+
+
+def test_consent_withdrawal_is_purpose_scoped_and_auditable():
+    item = ConsentWithdrawalRequest(
+        recipient_e164="+48500100200",
+        purpose="MARKETING",
+        source="WEB_FORM",
+        evidence_reference="withdrawal-ticket-123",
+    )
+    assert item.purpose == "MARKETING"
+    assert item.source == "WEB_FORM"
+    with pytest.raises(ValidationError):
+        ConsentWithdrawalRequest(
+            recipient_e164="+48500100200",
+            purpose="SMS",
+            source="WEB_FORM",
+        )
+    with pytest.raises(ValidationError):
+        ConsentWithdrawalRequest(
+            recipient_e164="500100200",
+            purpose="MARKETING",
+            source="WEB_FORM",
+        )
