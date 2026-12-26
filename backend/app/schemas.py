@@ -133,6 +133,13 @@ class RotateNumberRequest(APIModel):
     recipient_e164: str | None = None
     quarantine_current: bool = False
 
+    @field_validator("recipient_e164")
+    @classmethod
+    def validate_rotation_recipient(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_polish_number(value)
+
     @model_validator(mode="after")
     def normalize_legacy_fields(self):
         if self.quarantine_current:
