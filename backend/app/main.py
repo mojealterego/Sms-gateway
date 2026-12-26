@@ -84,7 +84,11 @@ async def refresh_sms_aggregate(db: AsyncSession, message_id: str) -> dict:
                         WHEN count(*) = 1 THEN 'UNDELIV'
                         ELSE 'PARTIAL'
                     END
-                WHEN bool_or(d.dlr_state = 'EXPIRED') THEN 'EXPIRED'
+                WHEN bool_or(d.dlr_state = 'EXPIRED') THEN
+                    CASE
+                        WHEN count(*) > 1 AND bool_or(d.dlr_state = 'DELIVRD') THEN 'PARTIAL'
+                        ELSE 'EXPIRED'
+                    END
                 WHEN bool_or(d.dlr_state = 'UNKNOWN') THEN 'UNKNOWN'
                 ELSE 'ENROUTE'
             END AS agg_status
