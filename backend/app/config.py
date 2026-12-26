@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     # Core services. SQLAlchemy async engine requires the asyncpg dialect.
     database_url: str = "postgresql+asyncpg://gateway:dev-gateway-password@localhost:5432/gateway"
     redis_url: str = "redis://localhost:6379/0"
+    rabbitmq_url: str = "amqp://guest:guest@localhost:5672/"
 
     # API and callback authentication.
     api_key: SecretStr = SecretStr("local-dev-api-key-change-before-production")
@@ -102,6 +103,16 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL must use the postgresql+asyncpg dialect required by the async engine")
         if not parsed.hostname or not parsed.path.strip("/"):
             raise ValueError("DATABASE_URL must include a host and database name")
+        return value
+
+    @field_validator("rabbitmq_url")
+    @classmethod
+    def validate_rabbitmq_url(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"amqp", "amqps"} or not parsed.hostname:
+            raise ValueError("RABBITMQ_URL must be a valid amqp:// or amqps:// URL")
+        if parsed.scheme == "amqps" and parsed.port == 5672:
+            raise ValueError("RABBITMQ_URL must not use the plaintext AMQP port with TLS")
         return value
 
     @field_validator("redis_url")
