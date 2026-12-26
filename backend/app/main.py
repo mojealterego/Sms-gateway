@@ -45,6 +45,17 @@ async def require_api_key(credentials:HTTPAuthorizationCredentials|None=Depends(
         raise HTTPException(401,"Invalid API credentials",headers={"WWW-Authenticate":"Bearer"})
     return settings.default_tenant_id
 
+async def publish_ws_best_effort(tenant_id: str, event: dict) -> None:
+    """WebSocket notifications are ephemeral; durable state is committed separately."""
+    try:
+        await ws_manager.publish(tenant_id, event)
+    except Exception as exc:
+        logger.warning(
+            "websocket_publish_failed event_type=%s error_type=%s",
+            str(event.get("type", "unknown")),
+            type(exc).__name__,
+        )
+
 async def enqueue_sms_webhook(
     db: AsyncSession,
     message_id: str,
@@ -757,7 +768,7 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
             aggregate_status=state["agg_status"]
 
     if status_changed:
-        await ws_manager.publish(
+        await publish_ws_best_effort(
             tenant,
             {
                 "type":"sms.dlr",
@@ -892,7 +903,7 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
         raise HTTPException(503, "Jasmin message correlation is not ready; retry callback")
 
     if status_changed:
-        await ws_manager.publish(
+        await publish_ws_best_effort(
             tenant,
             {
                 "type": "sms.dlr",
@@ -1032,7 +1043,7 @@ async def _ingest_mo_message(
                 "opted_out":opted_out,
             }
 
-    await ws_manager.publish(tenant,{"type":"sms.received",**event_data})
+    await publish_ws_best_effort(tenant,{"type":"sms.received",**event_data})
     return event_data
 
 
@@ -1235,7 +1246,7 @@ async def resolve_inbound_call_route(
         "assigned_agent_id":agent_id,
     }
     await db.commit()
-    await ws_manager.publish(tenant,{"type":"call.incoming",**event})
+    await publish_ws_best_effort(tenant,{"type":"call.incoming",**event})
     return {
         "target_agent_id":agent_id,
         "tenant_id":tenant,
@@ -1363,7 +1374,7 @@ async def voice_call(
         "from":number["e164_number"],
         "to":payload.to,
     }
-    await ws_manager.publish(tenant,{"type":"call.started",**event_data})
+    await publish_ws_best_effort(tenant,{"type":"call.started",**event_data})
     return event_data
 
 @app.websocket("/v1/ws")
