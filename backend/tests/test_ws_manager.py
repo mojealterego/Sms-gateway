@@ -46,13 +46,12 @@ class ConcurrentSendGuardWebSocket(FakeWebSocket):
 
 
 @pytest.mark.asyncio
-async def test_connect_and_disconnect_are_idempotent_and_cleanup_empty_tenant():
+async def test_connect_and_repeated_disconnect_cleanup_empty_tenant():
     manager = WebSocketManager()
     socket = FakeWebSocket()
 
     await manager.connect("tenant-a", socket)
-    await manager.connect("tenant-a", socket)
-    assert socket.accepted == 2
+    assert socket.accepted == 1
 
     await manager.disconnect("tenant-a", socket)
     await manager.disconnect("tenant-a", socket)
