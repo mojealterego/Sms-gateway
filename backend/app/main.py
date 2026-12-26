@@ -452,4 +452,6 @@ async def websocket_endpoint(websocket:WebSocket,token:str):
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
+        pass
+    finally:
         await ws_manager.disconnect(tenant,websocket)
