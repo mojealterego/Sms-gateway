@@ -58,7 +58,7 @@ async def _lock_recipient(
     """Serialize sender resolution for a tenant/recipient pair."""
     await session.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": f"{tenant_id}:{recipient_e164}"},
+        {"key": f"sms-recipient:{tenant_id}:{recipient_e164}"},
     )
 
 
