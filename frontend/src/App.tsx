@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   ApiClient,
+  ApiClientError,
   type NumberCapabilities,
   type PoolNumber,
   type SmsMessageItem,
@@ -20,6 +21,7 @@ import type { PhoneState } from "./webrtcPhone";
 import { WebRtcPhone } from "./webrtcPhone";
 import {
   countSmsSegments,
+  createClientIdempotencyKey,
   normalizeRecipientForThread,
   stripPolishDiacritics,
 } from "./appUtils";
@@ -34,6 +36,20 @@ const MAX_SMS_PARTS = 10;
 interface GatewaySocketEvent {
   type: string;
   [key: string]: unknown;
+}
+
+interface SmsSubmissionPayload {
+  to: string;
+  body: string;
+  purpose: SmsPurpose;
+  poolStrategy: "sticky" | "pinned_number_id" | "round_robin";
+  pinnedNumberId: string | null;
+  stripDiacritics: boolean;
+}
+
+interface PendingSmsSubmission {
+  idempotencyKey: string;
+  payload: SmsSubmissionPayload;
 }
 
 function readStoredApiKey(): string {
@@ -110,6 +126,7 @@ export default function App() {
   const [smsBody, setSmsBody] = useState("");
   const [smsPurpose, setSmsPurpose] = useState<SmsPurpose>("SERVICE");
   const [stripPolish, setStripPolish] = useState(false);
+  const [pendingSmsSubmission, setPendingSmsSubmission] = useState<PendingSmsSubmission | null>(null);
   const [strategy, setStrategy] = useState<"sticky" | "pinned_number_id" | "round_robin">("sticky");
   const [pinnedNumberId, setPinnedNumberId] = useState("");
 
@@ -452,29 +469,54 @@ export default function App() {
       setNotice("Najpierw wprowadź klucz API operatora.");
       return;
     }
-    if (smsBody.trim().length === 0) {
+
+    const submission = pendingSmsSubmission ?? {
+      idempotencyKey: createClientIdempotencyKey(),
+      payload: {
+        to: toInput,
+        body: smsBody,
+        purpose: smsPurpose,
+        poolStrategy: strategy,
+        pinnedNumberId: strategy === "pinned_number_id" ? pinnedNumberId : null,
+        stripDiacritics: stripPolish,
+      },
+    };
+
+    if (submission.payload.body.trim().length === 0) {
       setNotice("Treść SMS nie może być pusta.");
       return;
     }
-    if (smsBody.length > MAX_SMS_LENGTH) {
+    if (submission.payload.body.length > MAX_SMS_LENGTH) {
       setNotice("SMS przekracza limit 1530 jednostek UTF-16.");
       return;
     }
-    if (strategy === "pinned_number_id" && !pinnedNumberId) {
+    if (
+      submission.payload.poolStrategy === "pinned_number_id" &&
+      !submission.payload.pinnedNumberId
+    ) {
       setNotice("Wybierz konkretny numer nadawczy.");
       return;
     }
 
+    setPendingSmsSubmission(submission);
     setLoadState("Loading");
     setNotice("");
-    try {
-      const response = await api.sendSms(toInput, smsBody, smsPurpose, {
-        poolStrategy: strategy,
-        pinnedNumberId: strategy === "pinned_number_id" ? pinnedNumberId : null,
-        stripDiacritics: stripPolish,
-      });
 
-      const recipient = normalizeRecipientForThread(toInput);
+    try {
+      const response = await api.sendSms(
+        submission.payload.to,
+        submission.payload.body,
+        submission.payload.purpose,
+        {
+          poolStrategy: submission.payload.poolStrategy,
+          pinnedNumberId: submission.payload.pinnedNumberId,
+          stripDiacritics: submission.payload.stripDiacritics,
+          idempotencyKey: submission.idempotencyKey,
+        },
+      );
+
+      const recipient = normalizeRecipientForThread(submission.payload.to);
+      setPendingSmsSubmission(null);
       setSmsBody("");
       setNotice(
         "SMS przyjęty do kolejki: " + response.message_id +
@@ -485,8 +527,27 @@ export default function App() {
       await loadAll(true);
       await loadThreadMessages(recipient, true);
     } catch (error) {
-      setLoadState("Error");
-      setNotice("Błąd wysyłki SMS: " + getErrorMessage(error));
+      const retryableOutcome =
+        error instanceof ApiClientError &&
+        (
+          error.status === 0 ||
+          error.status === 408 ||
+          error.status >= 500 ||
+          (error.status === 409 && /still in progress/i.test(error.message))
+        );
+
+      if (retryableOutcome) {
+        setLoadState("Error");
+        setNotice(
+          "Nie można potwierdzić wyniku wysyłki. Formularz zachował pierwotną treść i Idempotency-Key. " +
+          "Użyj przycisku ponowienia; backend nie utworzy drugiej wiadomości dla tego samego klucza. " +
+          getErrorMessage(error),
+        );
+      } else {
+        setPendingSmsSubmission(null);
+        setLoadState("Error");
+        setNotice("Błąd wysyłki SMS: " + getErrorMessage(error));
+      }
     }
   }
 
@@ -901,7 +962,7 @@ export default function App() {
             type="password"
             value={apiKey}
             onChange={(event) => handleStoreApiKey(event.target.value)}
-            disabled={voiceMode !== null || phoneState !== "OFFLINE" || phoneActionState === "Loading"}
+            disabled={voiceMode !== null || phoneState !== "OFFLINE" || phoneActionState === "Loading" || pendingSmsSubmission !== null}
             autoComplete="off"
             spellCheck={false}
             placeholder="Wprowadź klucz API"
@@ -1024,15 +1085,17 @@ export default function App() {
                 <input
                   id="smsTo"
                   inputMode="tel"
-                  value={toInput}
+                  value={pendingSmsSubmission?.payload.to ?? toInput}
                   onChange={(event) => setToInput(event.target.value)}
+                  disabled={pendingSmsSubmission !== null}
                   placeholder="+48500100200 lub 9 cyfr"
                   required
                 />
                 <select
                   aria-label="Strategia wyboru numeru nadawczego"
-                  value={strategy}
+                  value={pendingSmsSubmission?.payload.poolStrategy ?? strategy}
                   onChange={(event) => setStrategy(event.target.value as typeof strategy)}
+                  disabled={pendingSmsSubmission !== null}
                 >
                   <option value="sticky">Sticky Sender</option>
                   <option value="round_robin">Round-Robin</option>
@@ -1041,8 +1104,9 @@ export default function App() {
                 {strategy === "pinned_number_id" && (
                   <select
                     aria-label="Numer nadawczy"
-                    value={pinnedNumberId}
+                    value={pendingSmsSubmission?.payload.pinnedNumberId ?? pinnedNumberId}
                     onChange={(event) => setPinnedNumberId(event.target.value)}
+                    disabled={pendingSmsSubmission !== null}
                     required
                   >
                     <option value="">Wybierz numer…</option>
@@ -1056,8 +1120,9 @@ export default function App() {
               <label htmlFor="smsPurpose">Rodzaj wiadomości</label>
               <select
                 id="smsPurpose"
-                value={smsPurpose}
+                value={pendingSmsSubmission?.payload.purpose ?? smsPurpose}
                 onChange={(event) => setSmsPurpose(event.target.value as SmsPurpose)}
+                disabled={pendingSmsSubmission !== null}
               >
                 <option value="SERVICE">Usługowa</option>
                 <option value="MARKETING">Marketingowa — wymaga aktywnej zgody</option>
@@ -1068,8 +1133,9 @@ export default function App() {
                 id="smsBody"
                 rows={4}
                 maxLength={MAX_SMS_LENGTH}
-                value={smsBody}
+                value={pendingSmsSubmission?.payload.body ?? smsBody}
                 onChange={(event) => setSmsBody(event.target.value)}
+                disabled={pendingSmsSubmission !== null}
                 placeholder="Treść wiadomości (maksymalnie 1530 jednostek UTF-16)"
                 required
               />
@@ -1079,8 +1145,9 @@ export default function App() {
                   <input
                     type="checkbox"
                     style={{ width: "auto" }}
-                    checked={stripPolish}
+                    checked={pendingSmsSubmission?.payload.stripDiacritics ?? stripPolish}
                     onChange={(event) => setStripPolish(event.target.checked)}
+                    disabled={pendingSmsSubmission !== null}
                   />
                   Usuń polskie znaki
                 </label>
@@ -1089,7 +1156,11 @@ export default function App() {
                   {segmentEstimate.units} jednostek · {segmentEstimate.parts} segment(y)
                 </span>
                 <button type="submit" className="primary" disabled={!canSendSms || !smsBody.trim()}>
-                  {loadState === "Loading" ? "Wysyłanie…" : "Wyślij SMS"}
+                  {loadState === "Loading"
+                    ? "Wysyłanie…"
+                    : pendingSmsSubmission
+                      ? "Ponów tę samą wysyłkę"
+                      : "Wyślij SMS"}
                 </button>
               </div>
               {smsExceedsSegmentLimit && (
