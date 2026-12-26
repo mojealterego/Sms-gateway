@@ -73,11 +73,11 @@ WHERE c.status = 'WITHDRAWN'
 CREATE OR REPLACE FUNCTION prevent_consent_event_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $consent_guard$
 BEGIN
     RAISE EXCEPTION 'consent_events is append-only';
 END;
-$;
+$consent_guard$;
 
 DROP TRIGGER IF EXISTS trg_consent_events_append_only ON consent_events;
 CREATE TRIGGER trg_consent_events_append_only
