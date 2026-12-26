@@ -26,6 +26,9 @@ Własna aplikacja SMS 2-way + DLR + pula numerów +48 (Sticky Sender) oraz baza 
 Wymagane: Docker Engine z Compose v2.
 
 1. Skopiuj plik .env.example do .env.
+2. W pliku .env ustaw silne, unikalne wartości dla PostgreSQL, Redis, RabbitMQ, API, callback HMAC, SIP JWT, TURN i FreeSWITCH. Nie używaj wartości przykładowych.
+3. Upewnij się, że REDIS_URL zawiera to samo hasło co REDIS_PASSWORD, a DATABASE_URL używa sterownika postgresql+asyncpg.
+4. Nie ustawiaj VITE_API_KEY — klucz API jest podawany w panelu i nie może być osadzany w publicznym bundle przeglądarki.
 2. Zmień wszystkie lokalne hasła i sekrety na losowe wartości przed udostępnieniem usług w sieci.
 3. Uruchom polecenie:
 
@@ -87,3 +90,12 @@ Konfiguracja FreeSWITCH ma wartości konfiguracyjne wymagające zastąpienia dan
     PYTHONPATH=. pytest -q
 
 Testy jednostkowe nie zastępują testów integracyjnych z czterema sieciami MNO. Kryterium produkcyjnego odbioru to: wysłanie i odpowiedź MO na rzeczywistych numerach Orange, Play, Plus, T-Mobile; DLR końcowe dla każdego segmentu; oraz rzeczywiste połączenia SIP z audytem nagłówków i audio RTP/WebRTC.
+
+
+## Zmienne środowiskowe — uwagi integracyjne
+
+Plik .env.example jest zgodny z nazwami odczytywanymi obecnie przez backend i Compose. Nazwy z wcześniejszej konfiguracji, takie jak WEBHOOK_HMAC_SECRET, RABBITMQ_PASS, JASMIN_MOCK_MODE i VITE_API_BASE, zostały ujednolicone odpowiednio do INTERNAL_CALLBACK_SECRET, RABBITMQ_PASSWORD, JASMIN_MODE=simulator/http i VITE_API_BASE_URL.
+
+Parametry SMPP_PRIMARY_*, SMPP_BACKUP_*, PL_SIP_*, PUBLIC_IP, SIP_DOMAIN, TURN_REALM oraz dodatkowe limity MAX_SMS_PER_RECIPIENT_HOUR, MAX_SMS_PER_IP_MINUTE i DAILY_SPEND_CAP_PLN są obecnie referencyjne. Backend nie egzekwuje jeszcze wszystkich tych ustawień i nie należy zakładać, że ich obecność aktywuje funkcję. Aktualnie aktywny bezpiecznik kosztowy używa SMS_MONTHLY_BUDGET i SMS_COST_MICROPLN; limiter używa SMS_RATE_LIMIT i SMS_RATE_WINDOW_SECONDS.
+
+Nie umieszczaj API_KEY, VITE_API_KEY ani haseł operatora w zmiennych VITE_*. Zmienne VITE_* są kompilowane do kodu dostępnego każdemu użytkownikowi przeglądarki.
