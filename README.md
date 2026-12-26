@@ -70,6 +70,10 @@ infra/jasmin/bootstrap.sh konfiguruje grupę i użytkownika HTTP API, konektor(y
 
 Konfiguracja FreeSWITCH ma wartości konfiguracyjne wymagające zastąpienia danymi operatora. Compose nie uruchamia jeszcze serwera FreeSWITCH ani RTPEngine, dlatego obecna konfiguracja SIP/WebRTC nie jest pełnym, działającym torem głosowym.
 
+Konfiguracja `infra/freeswitch/dialplan_default.xml` jest fail-closed i nie jest obecnie ładowana przez Compose. Blokuje zakresy 70x oraz projektowo wyłączone 80x, a połączenia wychodzące w kontekście `default` dopuszcza wyłącznie dla numeru `+48`, gdy backend ustawił `gateway_verified_cli=true` i przekazał numer dzwoniący z rekordem zweryfikowanym w `number_pool`. Dialplan nie ufa nagłówkowi `X-Verified-CLIP`. Adapter ESL używa nazwy gateway `pl_carrier` i sam waliduje oba numery przed zbudowaniem komendy. Port ESL musi być dostępny wyłącznie z backendu.
+
+Routing przychodzących DID do użytkowników nie jest jeszcze aktywny: nie ma tenantowego mapowania DID → agent/konto SIP, dlatego dialplan odrzuca nierozpoznane połączenia zamiast kierować je do stałego `agent1001`. Nagrywanie rozmów jest wyłączone do czasu wdrożenia weryfikacji zgody `VOICE_RECORDING`, komunikatu dla uczestników, kontroli dostępu i retencji. Konfiguracja dialplanu nie zastępuje walidacji numeru w backendzie ani zabezpieczenia profilu SIP/ACL.
+
 ## Bezpieczeństwo i prywatność
 
 - Używaj wyłącznie numerów, do których tenant ma udokumentowane uprawnienie.
