@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
 from contextlib import suppress
 from typing import Any
@@ -138,10 +139,10 @@ def classify_jasmin_failure(error: JasminError) -> tuple[str, str]:
     message = str(error).lower()
     if "rejected sms submission" in message:
         return "FAILED", "JASMIN_REJECTED"
-    marker = "status "
-    if marker in message:
-        status_text = message.split(marker, 1)[1].split()[0]
-        if status_text.isdigit() and 400 <= int(status_text) < 500:
+    status_match = re.search(r"\bstatus\s+(\d{3})\b", message)
+    if status_match:
+        status_code = int(status_match.group(1))
+        if 400 <= status_code < 500:
             return "FAILED", "JASMIN_HTTP_REJECTED"
     if any(
         token in message
@@ -149,6 +150,7 @@ def classify_jasmin_failure(error: JasminError) -> tuple[str, str]:
             "timed out",
             "transport failed",
             "result may be uncertain",
+            "uncertain number of correlation ids",
             "did not contain a valid message identifier",
             "invalid message identifier",
             "oversized response",
@@ -522,6 +524,19 @@ async def reconcile_stale_sms_jobs() -> int:
                           AND agg_status IN ('QUEUED', 'ENROUTE')
                     """),
                     {"message_id": message_id},
+                )
+                await session.execute(
+                    text("""
+                        UPDATE api_idempotency
+                        SET status = 'FAILED'
+                        WHERE tenant_id = CAST(:tenant_id AS uuid)
+                          AND idempotency_key = :idempotency_key
+                          AND status = 'IN_PROGRESS'
+                    """),
+                    {
+                        "tenant_id": str(row["tenant_id"]),
+                        "idempotency_key": row["idempotency_key"],
+                    },
                 )
                 await _insert_webhook_event(
                     session,
