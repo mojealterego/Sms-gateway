@@ -1315,10 +1315,13 @@ async def voice_call(
 
     event_data={
         "call_uuid":str(call_uuid),
+        "provider_reference":call,
         "status":"ACCEPTED",
         "direction":"OUTBOUND",
         "caller_e164":number["e164_number"],
         "callee_e164":payload.to,
+        "from":number["e164_number"],
+        "to":payload.to,
     }
     await ws_manager.publish(tenant,{"type":"call.started",**event_data})
     return event_data
