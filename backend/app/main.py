@@ -1083,7 +1083,7 @@ async def webrtc_token(
         )
         sip_password=generate_ephemeral_sip_password(
             agent_id,
-            ttl_seconds=3600,
+            ttl_seconds=settings.turn_ttl_seconds,
         )
     except SecurityError as exc:
         raise HTTPException(422,str(exc)) from exc
@@ -1101,7 +1101,7 @@ async def webrtc_token(
     import jwt
     now=datetime.now(timezone.utc)
     expires_at=datetime.fromtimestamp(int(turn_username.split(":",1)[0]),tz=timezone.utc)
-    sip_expires=int((now+timedelta(seconds=3600)).timestamp())
+    sip_expires=int((now+timedelta(seconds=settings.turn_ttl_seconds)).timestamp())
     session_token=jwt.encode(
         {
             "tenant":tenant,
