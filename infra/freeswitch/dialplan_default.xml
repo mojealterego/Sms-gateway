@@ -2,24 +2,22 @@
   <context name="default">
     <!--
       Default dialplan is deliberately fail-closed.
-      Outbound calls are allowed only when the trusted backend has already
-      validated the caller number against number_pool (ACTIVE, verified_at,
-      voice_out=true) and marks the channel gateway_verified_cli=true.
-      The FreeSWITCH ESL listener must remain private to the backend.
+      Outbound calls are allowed only after the backend has validated the
+      caller against number_pool (ACTIVE, verified_at, voice_out=true) and
+      marked gateway_verified_cli=true. Keep the ESL listener private.
     -->
 
-    <!-- Reject Polish premium 70x and project-restricted 80x ranges first.
-         Support +48, 0048, 48 and national forms so prefix normalization
-         cannot bypass this deny rule. -->
+    <!-- Reject 70x premium and project-restricted 80x numbers in all supported
+         Polish prefixes: +48, 0048, 48, or national. POSIX ERE only. -->
     <extension name="reject-premium-and-restricted-polish-ranges">
-      <condition field="destination_number" expression="^(?:(?:\+48|0048|48))?(70|80)[0-9]{7}$">
+      <condition field="destination_number" expression="^(\+48|0048|48)?(70|80)[0-9]{7}$">
         <action application="log" data="WARNING toll_fraud_guard blocked restricted Polish destination"/>
         <action application="respond" data="403 Forbidden Destination"/>
       </condition>
     </extension>
 
-    <!-- Reject an untrusted or restricted caller identity before routing.
-         No SIP header such as X-Verified-CLIP is read by this dialplan. -->
+    <!-- Reject a restricted caller identity. No caller-supplied SIP header is
+         used as proof of CLI ownership. -->
     <extension name="reject-restricted-caller-id">
       <condition field="${origination_caller_id_number}" expression="^\+48(70|80)[0-9]{7}$">
         <action application="log" data="WARNING toll_fraud_guard blocked restricted caller identity"/>
@@ -27,28 +25,26 @@
       </condition>
     </extension>
 
-    <!-- Polish outbound E.164 only. FreeSWITCH uses POSIX ERE; avoid PCRE-only
-         negative lookaheads. Any international or non-normalized destination
-         falls through to the final deny extension. -->
+    <!-- Only normalized Polish E.164 destinations can leave this context.
+         Every other international or malformed number reaches the final deny. -->
     <extension name="outbound-poland-verified-cli">
       <condition field="destination_number" expression="^\+48([1-9][0-9]{8})$"/>
       <condition field="${gateway_verified_cli}" expression="^true$"/>
-      <condition field="origination_caller_id_number" expression="^\+48[1-9][0-9]{8}$">
+      <condition field="${origination_caller_id_number}" expression="^\+48[1-9][0-9]{8}$">
         <action application="set" data="target_e164=${destination_number}"/>
         <action application="set" data="effective_caller_id_number=${origination_caller_id_number}"/>
         <action application="set" data="origination_caller_id_number=${origination_caller_id_number}"/>
         <action application="set" data="sip_cid_type=pid"/>
         <action application="set" data="absolute_codec_string=PCMA,PCMU"/>
         <action application="set" data="hangup_after_bridge=true"/>
-        <!-- Recording remains disabled until verified VOICE_RECORDING consent,
-             participant notice, access control and retention are implemented. -->
+        <!-- Recording is disabled until consent, participant notice, access
+             control and retention are enforced by the application. -->
         <action application="bridge" data="sofia/gateway/pl_carrier/${target_e164}"/>
       </condition>
     </extension>
 
     <!-- No static agent1001 route: inbound DID-to-user mapping is not yet
-         provisioned or tenant-scoped. Unknown, inbound and international
-         destinations are rejected instead of being sent to a default user. -->
+         provisioned or tenant-scoped. Unknown/inbound destinations fail closed. -->
     <extension name="reject-unrouted-or-non-polish-destination">
       <condition field="destination_number" expression="^.*$">
         <action application="log" data="WARNING dialplan_guard rejected unrouted destination"/>
