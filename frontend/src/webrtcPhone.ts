@@ -583,11 +583,13 @@ export class WebRtcPhone {
         return;
       }
 
-      this.pendingOutboundTarget = null;
+      // Keep the destination locked: FreeSWITCH may have accepted the originate
+      // even though the SIP agent leg did not arrive before the local timeout.
+      // A new call is unsafe until the operator explicitly disconnects/reconciles.
       this.pendingInviteTimeout = null;
       this.emitState(
-        "REGISTERED",
-        "Nie otrzymano INVITE z FreeSWITCH w ciągu 45 sekund. Sprawdź CDR przed ponowieniem.",
+        "CALLING",
+        "Nie otrzymano INVITE z FreeSWITCH w ciągu 45 sekund. Wynik pozostaje niejednoznaczny; sprawdź CDR przed ponowieniem. Softphone blokuje kolejne połączenia.",
       );
     }, AGENT_INVITE_TIMEOUT_MS);
   }
