@@ -92,7 +92,7 @@ async def test_esl_rejects_api_error_body_even_when_headers_are_valid(monkeypatc
     with pytest.raises(FreeSwitchError, match="rejected call originate"):
         await _run_esl_server(
             monkeypatch,
-            b"Content-Type: api/response\\nContent-Length: 16\\n\\n-ERR originate",
+            b"Content-Type: api/response\\nContent-Length: 14\\n\\n-ERR originate",
         )
 
 
