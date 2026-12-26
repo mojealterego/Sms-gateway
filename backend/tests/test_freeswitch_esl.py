@@ -47,6 +47,7 @@ async def _run_esl_server(
     *,
     auth_response: bytes = b"Content-Type: command/reply\nReply-Text: +OK accepted\n\n",
     click_to_call: bool = False,
+    call_uuid: uuid.UUID | None = None,
 ):
     captured = []
     response_body = command_response.split(b"\n\n", 1)[1] if b"\n\n" in command_response else b""
@@ -77,7 +78,11 @@ async def _run_esl_server(
     try:
         if click_to_call:
             result = await FreeSwitchESL().originate_click_to_call(
-                "+48500100200", "+48600100200", "agent1001", "pl_carrier"
+                "+48500100200",
+                "+48600100200",
+                "agent1001",
+                "pl_carrier",
+                call_uuid=call_uuid,
             )
         else:
             result = await FreeSwitchESL().originate("+48500100200", "+48600100200")
@@ -223,3 +228,17 @@ async def test_click_to_call_uses_caller_supplied_uuid_for_cdr_correlation(monke
     )
 
     assert result == f"SIM-CALL-{supplied}"
+
+
+@pytest.mark.asyncio
+async def test_click_to_call_uses_supplied_uuid_in_esl_origination_command(monkeypatch):
+    supplied = uuid.UUID("11111111-2222-4333-8444-555555555555")
+    result, captured = await _run_esl_server(
+        monkeypatch,
+        b"Content-Type: api/response\nContent-Length: 3\n\n+OK",
+        click_to_call=True,
+        call_uuid=supplied,
+    )
+    assert result == f"FS-CALL-{supplied}"
+    assert len(captured) == 1
+    assert f"origination_uuid={supplied}" in captured[0]
