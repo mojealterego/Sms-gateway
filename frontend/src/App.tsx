@@ -118,6 +118,7 @@ export default function App() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const phoneRef = useRef<WebRtcPhone | null>(null);
+  const mountedRef = useRef(false);
   const selectedRemoteRef = useRef(selectedRemote);
   const [phoneState, setPhoneState] = useState<PhoneState>("OFFLINE");
   const [callTarget, setCallTarget] = useState("");
@@ -146,6 +147,13 @@ export default function App() {
 
   selectedRemoteRef.current = selectedRemote;
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadAll = useCallback(async (silent = false): Promise<void> => {
     if (!apiKey) {
       setLoadState("Idle");
@@ -165,6 +173,10 @@ export default function App() {
       api.listNumbers(),
       api.listCdrs(),
     ]);
+
+    if (!mountedRef.current) {
+      return;
+    }
 
     const errors: string[] = [];
 
@@ -216,9 +228,11 @@ export default function App() {
 
     try {
       const result = await api.getMessages(normalized);
-      setMessages(result);
+      if (mountedRef.current) {
+        setMessages(result);
+      }
     } catch (error) {
-      if (!silent) {
+      if (mountedRef.current && !silent) {
         setNotice("Nie udało się pobrać wątku: " + getErrorMessage(error));
       }
     }
@@ -577,6 +591,9 @@ export default function App() {
         audioRef.current,
         {
           onStateChange: (state, info) => {
+            if (!mountedRef.current) {
+              return;
+            }
             setPhoneState(state);
             if (state === "OFFLINE" || state === "REGISTERED") {
               setIsMuted(false);
@@ -588,11 +605,11 @@ export default function App() {
             if (info) {
               setNotice(info);
             }
-            if (state === "REGISTERED" || state === "OFFLINE") {
-              void loadAll(true);
-            }
           },
           onIncomingCall: (caller) => {
+            if (!mountedRef.current) {
+              return;
+            }
             setIncomingCaller(caller);
             setTab("voice");
             setNotice("Połączenie przychodzące od " + caller + ". Odbierz je w panelu Voice.");
