@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Invitation } from "sip.js";
+import { SessionState, type Invitation } from "sip.js";
 import type { VoiceCallAccepted, WebRtcToken } from "./api";
 import { WebRtcPhone, type PhoneCallbacks } from "./webrtcPhone";
 
@@ -120,7 +120,7 @@ interface FakeInvitation {
 
 function createInvitation(): FakeInvitation {
   type TestSessionState = Invitation["state"];
-  let state = "Initial" as TestSessionState;
+  let state: TestSessionState = SessionState.Initial;
   const listeners: Array<(nextState: TestSessionState) => void> = [];
   const track: FakeAudioTrack = { kind: "audio", enabled: true };
   const remoteStream = { id: "remote-stream" } as unknown as MediaStream;
@@ -148,15 +148,15 @@ function createInvitation(): FakeInvitation {
       sendDtmf,
     },
     accept: vi.fn(async () => {
-      state = "Established" as TestSessionState;
+      state = SessionState.Established;
       listeners.forEach((listener) => listener(state));
     }),
     reject: vi.fn(async () => {
-      state = "Terminated" as TestSessionState;
+      state = SessionState.Terminated;
       listeners.forEach((listener) => listener(state));
     }),
     bye: vi.fn(async () => {
-      state = "Terminated" as TestSessionState;
+      state = SessionState.Terminated;
       listeners.forEach((listener) => listener(state));
     }),
   } as unknown as Invitation;
