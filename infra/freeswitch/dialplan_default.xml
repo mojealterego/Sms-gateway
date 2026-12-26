@@ -21,7 +21,7 @@
     <!-- Reject an untrusted or restricted caller identity before routing.
          No SIP header such as X-Verified-CLIP is read by this dialplan. -->
     <extension name="reject-restricted-caller-id">
-      <condition field="origination_caller_id_number" expression="^\+48(70|80)[0-9]{7}$">
+      <condition field="${origination_caller_id_number}" expression="^\+48(70|80)[0-9]{7}$">
         <action application="log" data="WARNING toll_fraud_guard blocked restricted caller identity"/>
         <action application="respond" data="403 Forbidden Caller Identity"/>
       </condition>
@@ -32,7 +32,7 @@
          falls through to the final deny extension. -->
     <extension name="outbound-poland-verified-cli">
       <condition field="destination_number" expression="^\+48([1-9][0-9]{8})$"/>
-      <condition field="gateway_verified_cli" expression="^true$"/>
+      <condition field="${gateway_verified_cli}" expression="^true$"/>
       <condition field="origination_caller_id_number" expression="^\+48[1-9][0-9]{8}$">
         <action application="set" data="target_e164=${destination_number}"/>
         <action application="set" data="effective_caller_id_number=${origination_caller_id_number}"/>
