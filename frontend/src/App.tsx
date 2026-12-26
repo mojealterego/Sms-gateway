@@ -186,8 +186,12 @@ export default function App() {
       errors.push("CDR: " + getErrorMessage(results[2].reason));
     }
 
+    const noData =
+      results[0].status === "fulfilled" && results[0].value.length === 0 &&
+      results[1].status === "fulfilled" && results[1].value.length === 0 &&
+      results[2].status === "fulfilled" && results[2].value.length === 0;
     setLoadState(
-      errors.length === 3 ? "Error" : errors.length > 0 ? "Success" : "Success",
+      errors.length === 3 ? "Error" : errors.length > 0 ? "Error" : noData ? "Empty" : "Success",
     );
 
     if (errors.length > 0) {
@@ -612,6 +616,8 @@ export default function App() {
         await currentPhone.disconnect().catch(() => undefined);
       }
       setPhoneState("OFFLINE");
+      setAllowedClips([]);
+      setSelectedClipId("");
       setPhoneActionState("Error");
       setNotice("Nie udało się zarejestrować softphone: " + getErrorMessage(error));
     }
@@ -701,6 +707,8 @@ export default function App() {
       setPhoneState("OFFLINE");
       setIncomingCaller("");
       setIsMuted(false);
+      setAllowedClips([]);
+      setSelectedClipId("");
       setNotice("Softphone wyrejestrowany. Po niejednoznacznym originate sprawdź CDR przed kolejnym połączeniem.");
     } catch (error) {
       setNotice("Błąd wyrejestrowania softphone: " + getErrorMessage(error));
@@ -771,6 +779,7 @@ export default function App() {
             type="password"
             value={apiKey}
             onChange={(event) => handleStoreApiKey(event.target.value)}
+            disabled={phoneState !== "OFFLINE" || phoneActionState === "Loading"}
             autoComplete="off"
             spellCheck={false}
             placeholder="Wprowadź klucz API"
