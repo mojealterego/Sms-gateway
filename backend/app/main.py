@@ -321,7 +321,7 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
                   smsc_msg_id=COALESCE(:smsc_id,smsc_msg_id),
                   network_err=:error,
                   raw_dlr_payload=:raw,
-                  done_at=CASE WHEN :status IN ('DELIVRD','EXPIRED','UNDELIV','UNKNOWN')
+                  done_at=CASE WHEN :status IN ('DELIVRD','EXPIRED','UNDELIV','REJECTD')
                                THEN COALESCE(done_at,now()) ELSE done_at END
               WHERE jasmin_msg_id=:jasmin_id
               RETURNING message_id
@@ -354,12 +354,13 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
                     FROM sms_parts_dlr d WHERE d.message_id=m.id
                   ) WHERE m.id=:message
                 """), {"message": row.message_id})
-    if tenant and message_id:
-        await ws_manager.publish(str(tenant), {
-            "type": "sms.dlr", "message_id": message_id, "status": status,
-        })
-    # ACK unknown/duplicate IDs too; retrying an uncorrelatable callback cannot
-    # make it recoverable and would otherwise create an endless retry loop.
+    if not tenant or not message_id:
+        # A DLR can race the /send response and arrive before provider ID persistence.
+        # Do not ACK: Jasmin must retry after the correlation row is committed.
+        raise HTTPException(503, "Jasmin message correlation is not ready; retry callback")
+    await ws_manager.publish(str(tenant), {
+        "type": "sms.dlr", "message_id": message_id, "status": status,
+    })
     return "ACK/Jasmin"
 
 @app.post("/internal/jasmin/mo")
