@@ -321,3 +321,57 @@ async def test_busy_pool_retries_without_skip_locked_before_returning_exhausted(
     assert selected["id"] == row["id"]
     assert "FOR UPDATE OF n SKIP LOCKED" in session.calls[2][0]
     assert "FOR UPDATE OF n SKIP LOCKED" not in session.calls[3][0]
+
+
+@pytest.mark.asyncio
+async def test_multipart_sms_reserves_all_segments():
+    row = number_row()
+    session = FakeSession([
+        FakeResult(),  # shared pool lock
+        FakeResult(),  # recipient lock
+        FakeResult(rows=[row]),  # candidate
+        FakeResult(rows=[{"daily_sms_sent": 9, "last_reset_date": "2026-12-26"}]),
+        FakeResult(),  # sticky route
+        FakeResult(),  # last_assigned_at
+    ])
+
+    selected = await select_sender(
+        session,
+        "00000000-0000-4000-8000-000000000001",
+        "+48500100204",
+        PoolStrategy.round_robin,
+        parts_count=9,
+    )
+
+    assert selected["daily_sms_sent"] == 9
+    assert session.calls[2][1]["parts_count"] == 9
+    assert session.calls[3][1]["parts_count"] == 9
+
+
+@pytest.mark.asyncio
+async def test_rotation_can_target_one_recipient_and_pin_replacement():
+    old_id = UUID("f4f4f4f4-1111-4111-8111-111111111111")
+    new_id = UUID("a5a5a5a5-2222-4222-8222-222222222222")
+    replacement = number_row(str(new_id))
+    session = FakeSession([
+        FakeResult(),  # exclusive pool lock
+        FakeResult(rows=[{"id": old_id, "status": "ACTIVE"}]),
+        FakeResult(),  # target-recipient advisory lock
+        FakeResult(rows=[{"recipient_e164": "+48500100205"}]),
+        FakeResult(rows=[replacement]),  # explicitly pinned eligible replacement
+        FakeResult(returned=[SimpleNamespace(recipient_e164="+48500100205")]),
+        FakeResult(),  # replacement last_assigned_at
+    ])
+
+    result = await rotate_pool_number(
+        session,
+        "00000000-0000-4000-8000-000000000001",
+        old_id,
+        recipient_e164="+48500100205",
+        new_number_id=new_id,
+    )
+
+    assert result["routes_moved"] == 1
+    assert result["recipient_e164"] == "+48500100205"
+    assert session.calls[4][1]["pinned_id"] == str(new_id)
+    assert session.calls[5][1]["recipient"] == "+48500100205"
