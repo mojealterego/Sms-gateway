@@ -118,3 +118,12 @@ Plik .env.example jest zgodny z nazwami odczytywanymi obecnie przez backend i Co
 Parametry SMPP_PRIMARY_*, SMPP_BACKUP_*, PL_SIP_*, PUBLIC_IP, SIP_DOMAIN, TURN_REALM oraz dodatkowe limity MAX_SMS_PER_RECIPIENT_HOUR, MAX_SMS_PER_IP_MINUTE i DAILY_SPEND_CAP_PLN są obecnie referencyjne. Backend nie egzekwuje jeszcze wszystkich tych ustawień i nie należy zakładać, że ich obecność aktywuje funkcję. Aktualnie aktywny bezpiecznik kosztowy używa SMS_MONTHLY_BUDGET i SMS_COST_MICROPLN; limiter używa SMS_RATE_LIMIT i SMS_RATE_WINDOW_SECONDS.
 
 Nie umieszczaj API_KEY, VITE_API_KEY ani haseł operatora w zmiennych VITE_*. Zmienne VITE_* są kompilowane do kodu dostępnego każdemu użytkownikowi przeglądarki.
+
+### Jasmin HTTP submission and DLR correlation
+
+Jasmin HTTP `/send` returns one internal message UUID for one logical SMS request, including long/concatenated content. The gateway therefore stores one Jasmin correlation record for the logical message; `parts_count` remains the calculated GSM7/UCS2 segment count and is not fabricated into multiple provider IDs. If a deployment requires independent per-segment DLRs, it must submit independently segmented payloads and persist each returned provider ID.
+
+The HTTP client sends the calculated SMPP `coding` value (0 for GSM7, 8 for UCS2), requests DLR level 3, and attaches the gateway message UUID as a Jasmin `tags` value. Jasmin documents `tags` as routing/interceptor metadata, not as the callback's correlation ID.
+
+**Native Jasmin callback is not yet wired directly to the authenticated DLR endpoint.** Jasmin posts form fields such as `id`, `id_smsc`, `message_status`, `level` and `connector`; the current endpoint accepts signed JSON. A trusted callback adapter (or equivalent private-network authentication and payload translation) is still required. Do not expose the current endpoint without that adapter or remove its signature validation.
+
