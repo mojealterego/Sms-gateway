@@ -17,7 +17,7 @@ def test_dlr_status_normalization():
 
 
 @pytest.mark.asyncio
-async def test_simulator_returns_distinct_ids_for_each_segment(monkeypatch):
+async def test_simulator_returns_one_logical_message_id(monkeypatch):
     monkeypatch.setattr(settings, "jasmin_mode", "simulator")
     client = JasminClient()
 
