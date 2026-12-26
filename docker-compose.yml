@@ -136,7 +136,8 @@ services:
       JASMIN_USERNAME: ${JASMIN_API_USER:-japi_user}
       JASMIN_PASSWORD: ${JASMIN_API_PASS:?Set JASMIN_API_PASS in .env}
       JASMIN_SOURCE_ADDR: ${JASMIN_SOURCE_ADDR:-PL-GW}
-      JASMIN_DLR_URL: ${JASMIN_DLR_URL:-http://backend:8000/internal/jasmin/dlr}
+      JASMIN_DLR_URL: ${JASMIN_DLR_URL:-http://backend:8000/internal/jasmin/native-dlr}
+      JASMIN_DLR_TOKEN: ${JASMIN_DLR_TOKEN:?Set a unique JASMIN_DLR_TOKEN in .env}
       FREESWITCH_MODE: ${FREESWITCH_MODE:-simulator}
       FREESWITCH_HOST: ${FREESWITCH_HOST:-freeswitch}
       FREESWITCH_PORT: ${FREESWITCH_PORT:-8021}
