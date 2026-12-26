@@ -726,6 +726,120 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
     return "ACK/Jasmin"
 
 
+async def _ingest_mo_message(
+    remote_e164: str,
+    pool_e164: str,
+    content: str,
+    *,
+    expected_tenant: str | None = None,
+) -> dict | None:
+    """Persist inbound SMS, STOP withdrawal and a reply route in one transaction."""
+    try:
+        sender=normalize_e164_pl(remote_e164)
+        destination=normalize_e164_pl(pool_e164)
+    except HTTPException:
+        raise
+    if not isinstance(content,str) or not content.strip() or len(content)>1530:
+        raise HTTPException(422,"Inbound SMS content must contain 1..1530 characters")
+
+    calculated=calculate_segments(content)
+    if calculated["parts_count"]>10:
+        raise HTTPException(422,"Inbound SMS exceeds the 10-part safety limit")
+
+    event_data=None
+    async with SessionLocal() as db:
+        async with db.begin():
+            query=await db.execute(text("""
+              SELECT id,tenant_id,capabilities
+              FROM number_pool
+              WHERE e164_number=:did
+                AND status='ACTIVE'
+                AND verified_at IS NOT NULL
+                AND capabilities->>'sms_mo'='true'
+                AND (
+                    CAST(:expected_tenant AS uuid) IS NULL
+                    OR tenant_id=CAST(:expected_tenant AS uuid)
+                )
+              FOR UPDATE
+            """),{"did":destination,"expected_tenant":expected_tenant})
+            number=query.mappings().first()
+            if not number:
+                return None
+
+            tenant=str(number["tenant_id"])
+            number_id=number["id"]
+            thread_id=str(uuid.uuid5(uuid.NAMESPACE_URL,tenant+":"+sender))
+            message_id=str(uuid.uuid4())
+            opted_out=is_opt_out_message(calculated["text"])
+            capabilities=number["capabilities"] or {}
+
+            if capabilities.get("sms_mt") is True:
+                await db.execute(text("""
+                  INSERT INTO sticky_sender_routes(
+                    tenant_id,recipient_e164,number_id,last_activity,expires_at
+                  )
+                  VALUES(CAST(:tenant AS uuid),:recipient,:number,now(),NULL)
+                  ON CONFLICT(tenant_id,recipient_e164)
+                  DO UPDATE SET number_id=EXCLUDED.number_id,
+                                last_activity=now(),expires_at=NULL
+                """),{
+                    "tenant":tenant,
+                    "recipient":sender,
+                    "number":number_id,
+                })
+
+            await db.execute(text("""
+              INSERT INTO sms_messages(
+                id,tenant_id,thread_id,direction,number_id,remote_e164,
+                body,encoding,parts_count,agg_status,finalized_at
+              )
+              VALUES(
+                CAST(:id AS uuid),CAST(:tenant AS uuid),CAST(:thread AS uuid),
+                'MO',:number,:sender,:body,:encoding,:parts,'RECEIVED',now()
+              )
+            """),{
+                "id":message_id,
+                "tenant":tenant,
+                "thread":thread_id,
+                "number":number_id,
+                "sender":sender,
+                "body":calculated["text"],
+                "encoding":calculated["encoding"],
+                "parts":calculated["parts_count"],
+            })
+
+            if opted_out:
+                await db.execute(text("""
+                  INSERT INTO opt_outs(tenant_id,recipient_e164,source)
+                  VALUES(CAST(:tenant AS uuid),:recipient,'SMS_STOP')
+                  ON CONFLICT(tenant_id,recipient_e164) DO NOTHING
+                """),{"tenant":tenant,"recipient":sender})
+                await db.execute(text("""
+                  UPDATE consent_registry
+                  SET status='WITHDRAWN',withdrawn_at=COALESCE(withdrawn_at,now())
+                  WHERE tenant_id=CAST(:tenant AS uuid)
+                    AND recipient_e164=:recipient
+                    AND purpose='MARKETING'
+                    AND status='ACTIVE'
+                """),{"tenant":tenant,"recipient":sender})
+
+            event_data={
+                "message_id":message_id,
+                "thread_id":thread_id,
+                "remote_e164":sender,
+                "pool_number":destination,
+                "body":calculated["text"],
+                "encoding":calculated["encoding"],
+                "parts_count":calculated["parts_count"],
+                "direction":"MO",
+                "agg_status":"RECEIVED",
+                "opted_out":opted_out,
+            }
+
+    await ws_manager.publish(tenant,{"type":"sms.received",**event_data})
+    return event_data
+
+
 @app.post("/internal/jasmin/mo")
 async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=None)):
     raw=await request.body()
@@ -735,36 +849,31 @@ async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=N
         payload=JasminMo.model_validate_json(raw)
     except Exception as exc:
         raise HTTPException(422,"Invalid MO payload") from exc
-    if not payload.from_.startswith("+48") or len(payload.from_)!=12:
-        raise HTTPException(422,"MO sender must be Polish E.164")
-    async with SessionLocal() as db:
-        async with db.begin():
-            number=(await db.execute(text("""
-              SELECT id,tenant_id FROM number_pool WHERE e164_number=:to AND status='ACTIVE'
-                AND capabilities->>'sms_mo'='true'
-            """),{"to":payload.to})).mappings().first()
-            if not number:
-                return {"ack":"unknown_did"}
-            tenant=str(number["tenant_id"])
-            thread=str(uuid.uuid5(uuid.NAMESPACE_URL,tenant+":"+payload.from_))
-            message_id=str(uuid.uuid4())
-            await db.execute(text("""
-              INSERT INTO sms_messages(id,tenant_id,thread_id,direction,number_id,remote_e164,body,encoding,parts_count,agg_status)
-              VALUES(:id,:tenant,:thread,'MO',:number,:sender,:body,'UCS2',1,'RECEIVED')
-            """),{"id":message_id,"tenant":tenant,"thread":thread,"number":number["id"],
-                  "sender":payload.from_,"body":payload.content})
-            if is_opt_out_message(payload.content):
-                await db.execute(text("""
-                  INSERT INTO opt_outs(tenant_id,recipient_e164,source) VALUES(:tenant,:sender,'SMS_STOP')
-                  ON CONFLICT DO NOTHING
-                """),{"tenant":tenant,"sender":payload.from_})
-                await db.execute(text("""
-                  UPDATE consent_registry SET status='WITHDRAWN',withdrawn_at=now()
-                  WHERE tenant_id=:tenant AND recipient_e164=:sender AND purpose='MARKETING'
-                """),{"tenant":tenant,"sender":payload.from_})
-    await ws_manager.publish(tenant,{"type":"sms.received","message_id":message_id,
-                                     "thread_id":thread,"from":payload.from_,"body":payload.content})
-    return {"ack":"accepted","message_id":message_id}
+
+    result=await _ingest_mo_message(payload.from_,payload.to,payload.content)
+    if result is None:
+        return {"ack":"unknown_did"}
+    return {"ack":"accepted","message_id":result["message_id"]}
+
+
+@app.post("/v1/dev/simulate-mo")
+async def simulate_mo(
+    payload:MockMoSimulateRequest,
+    tenant:str=Depends(require_api_key),
+):
+    if settings.jasmin_mode!="simulator":
+        raise HTTPException(403,"MO simulation is available only in Jasmin simulator mode")
+    result=await _ingest_mo_message(
+        payload.from_e164,
+        payload.to_pool_e164,
+        payload.content,
+        expected_tenant=tenant,
+    )
+    if result is None:
+        raise HTTPException(404,"No verified active SMS-MO number matches the supplied DID")
+    return result
+
+
 
 @app.post("/v1/voice/webrtc-token")
 async def webrtc_token(tenant:str=Depends(require_api_key)):
