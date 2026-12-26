@@ -142,7 +142,7 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
             await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k,0))"),
                              {"k":tenant+":"+idem})
             old=(await db.execute(text("""
-              SELECT request_hash,response_json FROM api_idempotency
+              SELECT request_hash,response_json,status FROM api_idempotency
               WHERE tenant_id=:tenant AND idempotency_key=:key
             """),{"tenant":tenant,"key":idem})).mappings().first()
             if old:
@@ -165,9 +165,9 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
               VALUES(:tenant,:key,:hash,'IN_PROGRESS')
             """),{"tenant":tenant,"key":idem,"hash":digest})
             await db.execute(text("""
-              INSERT INTO sms_outbound_outbox(message_id,tenant_id,status,webhook_url)
-              VALUES(:message,:tenant,'BLOCKED',:webhook_url)
-            """),{"message":message_id,"tenant":tenant,"webhook_url":payload.webhook_url})
+              INSERT INTO sms_outbound_outbox(message_id,tenant_id,idempotency_key,status,webhook_url)
+              VALUES(:message,:tenant,:key,'BLOCKED',:webhook_url)
+            """),{"message":message_id,"tenant":tenant,"key":idem,"webhook_url":payload.webhook_url})
     except HTTPException:
         raise
     except LookupError as exc:
