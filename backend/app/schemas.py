@@ -130,6 +130,15 @@ class NumberCreateRequest(APIModel):
         return value
 
 
+    @model_validator(mode="after")
+    def validate_capability_endpoints(self):
+        if (self.sms_mt or self.sms_mo) and not self.smpp_cid:
+            raise ValueError("An SMPP connector id is required for SMS capabilities")
+        if (self.voice_out or self.voice_in) and not self.sip_trunk_id:
+            raise ValueError("A SIP trunk id is required for voice capabilities")
+        return self
+
+
 class NumberStatusUpdate(APIModel):
     status: Literal["ACTIVE", "QUARANTINE", "DISABLED"]
 
