@@ -10,6 +10,7 @@ from app.security import (
     SecurityError,
     check_geo_fencing,
     generate_ephemeral_sip_password,
+    generate_sip_digest_ha1,
     generate_turn_credentials,
     sign_webhook_payload,
     verify_api_key,
@@ -157,3 +158,31 @@ async def test_sms_anti_fraud_rejects_invalid_parts_count():
 
     with pytest.raises(SecurityError):
         await enforce_sms_rate_limits("tenant-1", "203.0.113.10", "+48500100200", 0)
+
+
+def test_sip_digest_ha1_and_ha1b_match_kamailio_auth_db_format():
+    ha1, ha1b = generate_sip_digest_ha1("agent1001", "sip.example.test", "short-lived-secret")
+    assert ha1 == hashlib.md5(
+        b"agent1001:sip.example.test:short-lived-secret",
+        usedforsecurity=False,
+    ).hexdigest()
+    assert ha1b == hashlib.md5(
+        b"agent1001@sip.example.test:sip.example.test:short-lived-secret",
+        usedforsecurity=False,
+    ).hexdigest()
+    assert len(ha1) == 32
+    assert len(ha1b) == 32
+
+
+@pytest.mark.parametrize(
+    ("username", "domain", "password"),
+    [
+        ("agent 1", "sip.example.test", "secret"),
+        ("agent1", "bad domain", "secret"),
+        ("agent1", "sip.example.test", ""),
+        ("agent1", "sip.example.test", "secret\r\nREGISTER"),
+    ],
+)
+def test_sip_digest_ha1_rejects_invalid_inputs(username, domain, password):
+    with pytest.raises(SecurityError):
+        generate_sip_digest_ha1(username, domain, password)
