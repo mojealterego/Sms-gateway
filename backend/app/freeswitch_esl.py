@@ -140,5 +140,5 @@ class FreeSwitchESL:
         finally:
             if writer is not None:
                 writer.close()
-                with suppress(OSError, RuntimeError):
+                with suppress(OSError, RuntimeError, asyncio.TimeoutError):
                     await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
