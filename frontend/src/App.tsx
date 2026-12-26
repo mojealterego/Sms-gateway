@@ -676,14 +676,23 @@ export default function App() {
       await loadAll(true);
       await loadThreadMessages(recipient, true);
     } catch (error) {
-      const retryableOutcome =
+      const definiteRejection =
         error instanceof ApiClientError &&
-        (
-          error.status === 0 ||
-          error.status === 408 ||
-          error.status >= 500 ||
-          (error.status === 409 && /still in progress/i.test(error.message))
-        );
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        !(error.status === 409 && /still in progress/i.test(error.message));
+
+      const retryableOutcome =
+        pendingSmsSubmission !== null
+          ? !definiteRejection
+          : error instanceof ApiClientError &&
+            (
+              error.status === 0 ||
+              error.status === 408 ||
+              error.status >= 500 ||
+              (error.status === 409 && /still in progress/i.test(error.message))
+            );
 
       if (retryableOutcome) {
         setLoadState("Error");
