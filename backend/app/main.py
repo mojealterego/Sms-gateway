@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from redis.asyncio import Redis
 
-from .config import settings
+from .config import reveal_secret,settings
 from .db import SessionLocal,close_db,get_db
 from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
@@ -322,10 +322,10 @@ async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=N
 async def webrtc_token(tenant:str=Depends(require_api_key)):
     expires=datetime.now(timezone.utc)+timedelta(seconds=settings.turn_ttl_seconds)
     username=str(int(expires.timestamp()))+":"+tenant
-    credential=base64.b64encode(hmac.new(settings.turn_shared_secret.encode(),username.encode(),hashlib.sha1).digest()).decode()
+    credential=base64.b64encode(hmac.new(reveal_secret(settings.turn_shared_secret).encode(),username.encode(),hashlib.sha1).digest()).decode()
     import jwt
     token=jwt.encode({"tenant":tenant,"sub":"operator","exp":int(expires.timestamp())},
-                     settings.sip_jwt_secret,algorithm="HS256")
+                     reveal_secret(settings.sip_jwt_secret),algorithm="HS256")
     return {"token":token,"expires_at":expires.isoformat(),"sip_wss_url":settings.sip_wss_url,
       "turn":{"urls":["turn:"+settings.turn_host+":"+str(settings.turn_port)+"?transport=udp"],
               "username":username,"credential":credential},"mode":settings.freeswitch_mode}
