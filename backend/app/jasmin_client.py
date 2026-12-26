@@ -110,10 +110,7 @@ class JasminClient:
         per-segment IDs from a single provider ID.
         """
         if settings.jasmin_mode == "simulator":
-            return [
-                "SIM-" + uuid.uuid4().hex[:20] + "-" + str(index + 1)
-                for index in range(parts_count)
-            ]
+            return ["SIM-" + uuid.uuid4().hex[:20]]
 
         if coding is None:
             # GSM7 and UCS2 are the only encodings currently accepted by
