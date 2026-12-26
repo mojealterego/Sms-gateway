@@ -73,13 +73,33 @@ Worker DLR oznacza nieotrzymane raporty po \`DLR_EXPIRY_HOURS\` (domyślnie 48 h
 
 Webhooki nie są wysyłane bezpośrednio w ścieżce SMS. Zdarzenia \`sms.accepted\`, \`sms.failed\`, \`sms.unknown\` i \`sms.dlr\` są zapisywane w \`webhook_outbox\`, podpisywane HMAC-SHA256 i wysyłane przez osobnego workera z timeoutem, bez przekierowań i maksymalnie 10 prób z ograniczonym backoffem. Każda próba dla tego samego rekordu używa stabilnego nagłówka \`X-Telco-Webhook-ID\`; odbiorca powinien deduplikować zdarzenia po tej wartości, ponieważ po awarii po stronie dostawcy webhook może zostać dostarczony ponownie. Adres HTTPS jest ponownie sprawdzany pod kątem DNS/public IP przed dostarczeniem. Odrzucenie przez politykę SSRF jest traktowane jako błąd trwały i parkowane do ręcznego przeglądu. Walidacja DNS i późniejsze połączenie HTTP nadal nie są przypięte do tego samego adresu IP; dla środowiska produkcyjnego wymagane jest dodatkowe ograniczenie egressu sieciowego do publicznych adresów i blokada dostępu do sieci prywatnych.
 
+
+## Wątki, MO i administracja numerami
+
+\`GET /v1/threads\` zwraca ostatnią wiadomość każdego wątku tenant-scoped, a \`GET /v1/threads/{remote_e164}/messages\` zwraca historię rozmowy wraz z numerem puli użytym przy każdej wiadomości. Wątki są deterministycznie grupowane według tenanta i numeru rozmówcy.
+
+\`POST /internal/jasmin/mo\` przyjmuje JSON podpisany HMAC-SHA256. MO jest zapisywane z rzeczywistym kodowaniem i liczbą segmentów; słowa STOP/WYPISZ/ANULUJ tworzą wpis \`opt_outs\` i wycofują zgodę marketingową. Sticky Sender jest aktualizowany tylko wtedy, gdy odebrany DID ma również capability \`sms_mt\`. Nie wystawiamy natywnego, niepodpisanego callbacku formularzowego Jasmin — dla takiego formatu potrzebny jest zaufany adapter.
+
+\`POST /v1/dev/simulate-mo\` używa tego samego procesu ingestu, ale jest dostępny wyłącznie w trybie \`JASMIN_MODE=simulator\` i tylko dla DID należącego do uwierzytelnionego tenanta.
+
+Nowe numery dodaje \`POST /v1/numbers\`; lista jest dostępna przez \`GET /v1/numbers\`, a status zmienia \`PATCH /v1/numbers/{number_id}/status\`. Nowy wpis zawsze zaczyna w \`QUARANTINE\`, ma wyłączone domyślnie wszystkie capability i nie otrzymuje \`verified_at\`. Aktywacja wymaga wcześniejszego potwierdzenia własności numeru w rzeczywistym procesie provisioningu operatora. API nie pozwala zastąpić tego potwierdzenia samym żądaniem klienta. Parametry \`carrier_id\`, \`smpp_cid\` i \`sip_trunk_id\` muszą odpowiadać rzeczywistej konfiguracji operatora.
+
+\`GET /v1/voice/cdrs\` zwraca do 100 ostatnich CDR wyłącznie danego tenanta. Endpoint \`POST /v1/voice/webrtc-token\` przyjmuje opcjonalny \`agent_id\`, sprawdza allowlistę rozszerzeń SIP, wydaje krótkotrwałe poświadczenia SIP/TURN i zwraca tylko zweryfikowane numery z capability \`voice_out\`.
+
+Wewnętrzne \`POST /internal/voice/inbound-route\` wymaga HMAC-SHA256 z \`INTERNAL_CALLBACK_SECRET\` w nagłówku \`X-Internal-Signature\`, liczonego nad dokładnymi bajtami JSON. Callback wymaga aktywnego, zweryfikowanego DID z capability \`voice_in\` i jawnego \`assigned_agent\` w sticky route. Identyfikator agenta w bazie jest UUID; nie ma fikcyjnego fallbacku \`agent1001\`. Zewnętrzny PBX musi mapować ten identyfikator na własną konfigurację SIP.
+
 ## Kontrakty
 
 - POST /v1/sms/send — wymaga Authorization: Bearer ... i Idempotency-Key.
-- GET /v1/sms/{message_id} — status oraz segmenty i raporty.
+- GET /v1/sms/{message_id} — status, numer źródłowy, segmenty i raporty.
+- GET /v1/threads i GET /v1/threads/{remote_e164}/messages — tenant-scoped wątki oraz historia wiadomości.
+- GET /v1/numbers, POST /v1/numbers i PATCH /v1/numbers/{number_id}/status — administracja pulą z fail-closed provisioningiem.
+- POST /v1/dev/simulate-mo — symulacja MO wyłącznie w trybie Jasmin simulator.
+- POST /internal/voice/inbound-route — podpisany HMAC lookup DID i przypisanego agenta.
+- GET /v1/voice/cdrs — tenant-scoped CDR.
 - POST /internal/jasmin/dlr — wewnętrzny callback DLR JSON z X-Jasmin-Signature: sha256=<HMAC-SHA256>.
 - POST /internal/jasmin/native-dlr — natywny callback Jasmin form-urlencoded, uwierzytelniany osobnym JASMIN_DLR_TOKEN; zwraca ACK/Jasmin po zatwierdzeniu transakcji.
-- POST /internal/jasmin/mo — callback wiadomości przychodzącej.
+- POST /internal/jasmin/mo — callback MO JSON z podpisem HMAC-SHA256; natywne form-urlencoded wymaga osobnego adaptera.
 - POST /v1/numbers/{number_id}/rotate — rotacja Sticky Sender.
 - POST /v1/consents — zapis dowodu zgody.
 - POST /v1/voice/webrtc-token — krótkotrwałe tokeny SIP/TURN.
