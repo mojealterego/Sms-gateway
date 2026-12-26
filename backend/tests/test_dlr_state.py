@@ -34,7 +34,7 @@ def test_final_dlr_state_is_never_regressed(previous, incoming, expected):
         (["DELIVRD", "DELIVRD"], "DELIVRD"),
         (["DELIVRD", "ENROUTE"], "ENROUTE"),
         (["DELIVRD", "UNDELIV"], "PARTIAL"),
-        (["DELIVRD", "EXPIRED"], "EXPIRED"),
+        (["DELIVRD", "EXPIRED"], "PARTIAL"),
         (["DELIVRD", "REJECTD"], "PARTIAL"),
         (["ENROUTE", "UNKNOWN"], "UNKNOWN"),
     ],
