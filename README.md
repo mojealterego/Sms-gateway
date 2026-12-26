@@ -28,9 +28,7 @@ Wymagane: Docker Engine z Compose v2.
 1. Skopiuj plik .env.example do .env.
 2. W pliku .env ustaw silne, unikalne wartości dla PostgreSQL, Redis, RabbitMQ, API, callback HMAC, SIP JWT, TURN i FreeSWITCH. Nie używaj wartości przykładowych.
 3. Upewnij się, że REDIS_URL zawiera to samo hasło co REDIS_PASSWORD, a DATABASE_URL używa sterownika postgresql+asyncpg.
-4. Nie ustawiaj VITE_API_KEY — klucz API jest podawany w panelu i nie może być osadzany w publicznym bundle przeglądarki.
-2. Zmień wszystkie lokalne hasła i sekrety na losowe wartości przed udostępnieniem usług w sieci.
-3. Uruchom polecenie:
+5. Uruchom polecenie:
 
     docker compose up --build
 
