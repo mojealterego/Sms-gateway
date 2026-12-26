@@ -102,6 +102,26 @@ Wewnętrzne \`POST /internal/voice/inbound-route\` wymaga HMAC-SHA256 z \`INTERN
 
 Zgoda jest zapisywana per cel (\`MARKETING\`, \`SERVICE\`, \`VOICE_RECORDING\`). \`POST /v1/consents\` zapisuje lub odnawia zgodę wraz ze źródłem i dowodem. \`POST /v1/consents/withdraw\` wycofuje konkretny cel, zachowując osobno źródło i dowód wycofania. Wycofanie marketingu nie jest utożsamiane z globalnym SMS STOP; wiadomość STOP tworzy dodatkowo rekord \`opt_outs\` i blokuje dalszą wysyłkę SMS. Nowa, udokumentowana zgoda marketingowa usuwa wcześniejszy rekord \`opt_outs\`, jeśli klient ponownie wyraził zgodę.
 
+## Frontend Docker
+
+Domyślny target `runtime` buduje aplikację przez Node 26 i publikuje wyłącznie statyczny bundle w nieuprzywilejowanym Nginx na porcie 8080. `VITE_API_BASE_URL` jest wstrzykiwany podczas budowania — musi być osiągalnym adresem API z przeglądarki użytkownika, a nie nazwą usługi Compose typu `http://backend:8000`. Obraz runtime nie zawiera Node ani npm, działa jako UID/GID 101, ma read-only root filesystem oraz tymczasowy zapis wyłącznie w `/tmp`. Healthcheck jest dostępny pod `/healthz`.
+
+Target developerski zachowuje Vite na porcie 5173:
+
+```bash
+docker build --target development -t pl-telco-frontend:dev ./frontend
+docker run --rm -p 5173:5173 pl-telco-frontend:dev
+```
+
+Produkcyjny target jest wybierany przez Compose automatycznie i nie uruchamia serwera developerskiego:
+
+```bash
+docker compose build frontend
+docker compose up -d frontend
+```
+
+`frontend/package-lock.json` nie występuje obecnie w repozytorium, dlatego build używa `npm install`. Dla w pełni powtarzalnych buildów należy dodać i utrzymywać lockfile, a następnie przełączyć instalację na `npm ci`.
+
 ## Kontrakty
 
 - POST /v1/sms/send — wymaga Authorization: Bearer ... i Idempotency-Key.
