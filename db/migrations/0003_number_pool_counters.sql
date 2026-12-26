@@ -20,6 +20,7 @@ SET daily_sms_sent = COALESCE((
         SELECT SUM(m.parts_count)::integer
         FROM sms_messages AS m
         WHERE m.number_id = n.id
+          AND m.direction = 'MT'
           AND m.created_at >= date_trunc('day', now())
     ), 0),
     last_reset_date = CURRENT_DATE;
