@@ -7,6 +7,7 @@ import {
   type UserAgentOptions,
   Web,
 } from "sip.js";
+import { ApiClientError } from "./api";
 import type { ApiClient, VoiceCallAccepted, WebRtcToken } from "./api";
 
 export type PhoneState = "OFFLINE" | "REGISTERED" | "CALLING" | "RINGING" | "IN_CALL";
@@ -188,31 +189,33 @@ export class WebRtcPhone {
       delegate: {
         onInvite: (invitation: Invitation) => {
           void this.handleInvitation(invitation, generation).catch((error: unknown) => {
-            this.emitState("REGISTERED", errorMessage(error));
+            this.emitState(this.currentPhoneState(), errorMessage(error));
           });
         },
       },
     };
 
-    const userAgent = new UserAgent(options);
-    const registerer = new Registerer(userAgent);
-
-    this.ua = userAgent;
-    this.registerer = registerer;
-
-    registerer.stateChange.addListener((state) => {
-      if (generation !== this.lifecycleGeneration) {
-        return;
-      }
-
-      if (state === RegistererState.Registered && !this.session) {
-        this.emitState("REGISTERED");
-      } else if (state === RegistererState.Unregistered && !this.session) {
-        this.emitState("OFFLINE", "Rejestracja SIP została utracona.");
-      }
-    });
+    let userAgent: UserAgent | undefined;
+    let registerer: Registerer | undefined;
 
     try {
+      userAgent = new UserAgent(options);
+      registerer = new Registerer(userAgent);
+      this.ua = userAgent;
+      this.registerer = registerer;
+
+      registerer.stateChange.addListener((state) => {
+        if (generation !== this.lifecycleGeneration) {
+          return;
+        }
+
+        if (state === RegistererState.Registered && !this.session) {
+          this.emitState("REGISTERED");
+        } else if (state === RegistererState.Unregistered && !this.session) {
+          this.emitState("OFFLINE", "Rejestracja SIP została utracona.");
+        }
+      });
+
       await userAgent.start();
       if (generation !== this.lifecycleGeneration) {
         return;
@@ -233,8 +236,8 @@ export class WebRtcPhone {
         this.registerer = null;
       }
 
-      await registerer.unregister().catch(() => undefined);
-      await userAgent.stop().catch(() => undefined);
+      await registerer?.unregister().catch(() => undefined);
+      await userAgent?.stop().catch(() => undefined);
 
       if (generation === this.lifecycleGeneration) {
         this.emitState("OFFLINE", errorMessage(error));
@@ -288,19 +291,36 @@ export class WebRtcPhone {
         { agentExt: this.token.authorization_username },
       );
 
-      if (result.status !== "ACCEPTED" || !result.call_uuid) {
-        throw new Error("Backend nie potwierdził przyjęcia inicjacji połączenia.");
+      if (
+        result.status !== "ACCEPTED" ||
+        !result.call_uuid ||
+        result.callee_e164 !== destination ||
+        result.caller_e164 !== clip ||
+        result.to !== destination ||
+        result.from !== clip
+      ) {
+        throw new Error("Odpowiedź backendu nie odpowiada żądanemu numerowi docelowemu lub CLI.");
       }
 
       return result;
     } catch (error) {
-      // An HTTP timeout may happen after FreeSWITCH accepted the originate.
-      // Keep an already-arrived SIP session and never blindly retry here.
-      if (!this.session && this.pendingOutboundTarget === destination) {
+      // Only a definitive 4xx rejection guarantees that no originate was accepted.
+      // A timeout, network failure or 5xx may happen after the PBX accepted it.
+      const definitiveRejection =
+        error instanceof ApiClientError &&
+        error.status >= 400 &&
+        error.status < 500;
+
+      if (definitiveRejection && !this.session && this.pendingOutboundTarget === destination) {
         this.clearPendingOutbound();
-        this.emitState("REGISTERED", "Nie potwierdzono inicjacji połączenia. Sprawdź CDR przed ponowieniem.");
+        this.emitState("REGISTERED", errorMessage(error));
       } else if (this.session) {
         this.emitState("RINGING", "Wynik żądania API jest niejednoznaczny; odebrano już INVITE z FreeSWITCH.");
+      } else if (this.pendingOutboundTarget === destination) {
+        this.emitState(
+          "CALLING",
+          "Wynik inicjacji jest niejednoznaczny. Oczekiwanie na INVITE; nie ponawiaj połączenia przed sprawdzeniem CDR.",
+        );
       }
 
       throw error;
@@ -579,6 +599,22 @@ export class WebRtcPhone {
       globalThis.clearTimeout(this.pendingInviteTimeout);
       this.pendingInviteTimeout = null;
     }
+  }
+
+  private currentPhoneState(): PhoneState {
+    if (this.session?.state === SessionState.Established) {
+      return "IN_CALL";
+    }
+    if (this.session) {
+      return "RINGING";
+    }
+    if (this.pendingOutboundTarget) {
+      return "CALLING";
+    }
+    if (this.registerer?.state === RegistererState.Registered) {
+      return "REGISTERED";
+    }
+    return "OFFLINE";
   }
 
   private emitState(state: PhoneState, info?: string): void {
