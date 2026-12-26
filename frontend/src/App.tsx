@@ -22,6 +22,7 @@ import { WebRtcPhone } from "./webrtcPhone";
 import {
   countSmsSegments,
   createClientIdempotencyKey,
+  serializeSmsSubmissionFingerprint,
   normalizeRecipientForThread,
   stripPolishDiacritics,
 } from "./appUtils";
@@ -137,7 +138,7 @@ async function fingerprintSmsSubmission(payload: SmsSubmissionPayload): Promise<
   if (!globalThis.crypto?.subtle) {
     throw new Error("Bezpieczne ponawianie SMS wymaga Web Crypto (HTTPS lub localhost).");
   }
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  const bytes = new TextEncoder().encode(serializeSmsSubmissionFingerprint(payload));
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
