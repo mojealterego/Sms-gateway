@@ -1,0 +1,89 @@
+# PL Telco Gateway
+
+Własna aplikacja SMS 2-way + DLR + pula numerów +48 (Sticky Sender) oraz baza pod telefonię SIP/WebRTC. Projekt odwzorowuje Model A2 z dokumentacji i jest obecnie szkieletem MVP / środowiskiem symulacyjnym, a nie gotową produkcyjną centralą telekomunikacyjną.
+
+## Stan implementacji
+
+| Obszar | Stan |
+|---|---|
+| REST API FastAPI i panel React | podstawowe ekrany i endpointy |
+| PostgreSQL: pula numerów, sticky routes, SMS, DLR, CDR, zgody | schemat i podstawowe operacje |
+| Kalkulator GSM-7/UCS-2 | zaimplementowany |
+| Idempotency-Key, HMAC callback, rate limit i budżet | podstawowa implementacja |
+| STOP / opt-out | STOP, STOP ALL, UNSUBSCRIBE |
+| Jasmin | symulator; adapter HTTP; bez potwierdzonego połączenia SMPP operatora |
+| Kamailio / coturn / FreeSWITCH | pliki konfiguracyjne wymagające dopasowania |
+| RTPEngine i pełna terminacja WebRTC | nie są jeszcze wdrożone w Compose |
+| Webhook outbox | rekordy są zapisywane; worker dostarczający webhooki nie jest wdrożony |
+| Administracja pulą numerów i kontami SIP | kolejny etap |
+| Multi-tenant auth | pojedynczy klucz API przypięty do tenant ID z konfiguracji |
+| Dual-Carrier HA, Prometheus/Grafana, failover | etap planowany, nieukończony |
+
+**Ważne:** JASMIN_MODE=simulator i FREESWITCH_MODE=simulator są wartościami domyślnymi. Symulator nie wysyła SMS do sieci komórkowej i nie zestawia prawdziwych połączeń telefonicznych.
+
+## Uruchomienie lokalnego środowiska
+
+Wymagane: Docker Engine z Compose v2.
+
+1. Skopiuj plik .env.example do .env.
+2. Zmień wszystkie lokalne hasła i sekrety na losowe wartości przed udostępnieniem usług w sieci.
+3. Uruchom polecenie:
+
+    docker compose up --build
+
+Panel: http://localhost:8080  
+API: http://localhost:8000  
+Dokumentacja API: http://localhost:8000/docs
+
+Usługi PostgreSQL, Redis, RabbitMQ oraz porty administracyjne Jasmin są przeznaczone do lokalnego środowiska. Nie wystawiaj portów administracyjnych do publicznego Internetu.
+
+## Pula numerów
+
+Baza startuje bez numerów operatora. To zamierzone: aplikacja nie może wymyślać numerów ani oznaczać ich jako należących do operatora. Przed wysyłką trzeba dodać do tabeli number_pool rzeczywisty numer dzierżawiony lub własny, potwierdzony dokumentem operatora, dla właściwego tenanta; należy nadać tylko te capability, które operator faktycznie aktywował.
+
+Wysyłka bez aktywnego numeru SMS MT zakończy się odpowiedzią 503. Połączenia wychodzące wymagają dodatkowo verified_at oraz voice_out=true.
+
+## Kontrakty
+
+- POST /v1/sms/send — wymaga Authorization: Bearer ... i Idempotency-Key.
+- GET /v1/sms/{message_id} — status oraz segmenty i raporty.
+- POST /internal/jasmin/dlr — callback DLR z X-Jasmin-Signature: sha256=<HMAC-SHA256>.
+- POST /internal/jasmin/mo — callback wiadomości przychodzącej.
+- POST /v1/numbers/{number_id}/rotate — rotacja Sticky Sender.
+- POST /v1/consents — zapis dowodu zgody.
+- POST /v1/voice/webrtc-token — krótkotrwałe tokeny SIP/TURN.
+- POST /v1/voice/calls — inicjacja połączenia przez adapter FreeSWITCH.
+
+Kod API używa obecnie jednego DEFAULT_TENANT_ID i jednego klucza API. Przed wdrożeniem usług dla wielu klientów potrzebny jest moduł tożsamości, mapowanie kluczy do tenantów, role i audyt administratora.
+
+## Integracja operatorska
+
+Wymagane dane od licencjonowanego dostawcy:
+- SMPP v3.4 bind_transceiver, adres/port, TLS, system_id/password, source TON/NPI, dozwolony source address i limity TPS;
+- mapowanie identyfikatorów SMSC do identyfikatorów segmentów i format callbacków DLR/MO;
+- potwierdzenie, że konkretny numer obsługuje jednocześnie 2-way SMS i Voice;
+- SIP trunk, zakresy IP, dozwolone nagłówki identity, kodeki, kanały i zasady CLI;
+- dowody przydziału numerów oraz procedura weryfikacji KYC.
+
+infra/jasmin/bootstrap.sh sprawdza obecność parametrów i dostępność API Jasmin; nie tworzy automatycznie konektora SMPP. JASMIN_MODE=http wymaga sprawdzenia kontraktu konkretnej wersji Jasmin i dostawcy. Pełne testy DLR per segment muszą być wykonane na trasie operatorskiej.
+
+Konfiguracja FreeSWITCH ma wartości konfiguracyjne wymagające zastąpienia danymi operatora. Compose nie uruchamia jeszcze serwera FreeSWITCH ani RTPEngine, dlatego obecna konfiguracja SIP/WebRTC nie jest pełnym, działającym torem głosowym.
+
+## Bezpieczeństwo i prywatność
+
+- Używaj wyłącznie numerów, do których tenant ma udokumentowane uprawnienie.
+- Nie ustawiaj dowolnych wartości CLI ani P-Asserted-Identity.
+- Lista STOP blokuje kolejne wysyłki do odbiorcy.
+- Ruch marketingowy wymaga aktywnego wpisu zgody.
+- Webhooki są ograniczone do HTTPS i odrzucają adresy rozwiązujące się do IP prywatnych.
+- Callbacki wymagają HMAC; konfiguracja nagłówka musi być zgodna z rzeczywistym sposobem wywołania webhooków przez wdrożony Jasmin/adapter.
+- Domyślne hasła i sekrety z .env.example są wyłącznie lokalne.
+- Nie przechowuj treści SMS ani nagłówków autoryzacji w logach.
+
+## Testy
+
+    cd backend
+    python -m pip install -r requirements.txt
+    PYTHONPATH=. pytest -q
+
+Testy jednostkowe nie zastępują testów integracyjnych z czterema sieciami MNO. Kryterium produkcyjnego odbioru to: wysłanie i odpowiedź MO na rzeczywistych numerach Orange, Play, Plus, T-Mobile; DLR końcowe dla każdego segmentu; oraz rzeczywiste połączenia SIP z audytem nagłówków i audio RTP/WebRTC.
