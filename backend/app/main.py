@@ -335,7 +335,7 @@ async def get_sms(message_id:str,tenant:str=Depends(require_api_key),db:AsyncSes
       WHERE message_id=CAST(:id AS uuid)
       ORDER BY part_seq
     """),{"id":canonical_id})).mappings().all()
-    return {"message":dict(message),"parts":[dict(item) for item in parts)}
+    return {"message":dict(message),"parts":[dict(item) for item in parts]}
 
 
 @app.get("/v1/threads")
