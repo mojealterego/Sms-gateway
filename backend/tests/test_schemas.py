@@ -220,3 +220,31 @@ def test_consent_withdrawal_is_purpose_scoped_and_auditable():
             purpose="MARKETING",
             source="WEB_FORM",
         )
+
+
+def test_number_capabilities_require_real_connector_identifiers():
+    with pytest.raises(ValidationError, match="SMPP connector"):
+        NumberCreateRequest(
+            e164_number="+48500100200",
+            carrier_id="carrier_pl_01",
+            sms_mt=True,
+        )
+    with pytest.raises(ValidationError, match="SIP trunk"):
+        NumberCreateRequest(
+            e164_number="+48500100200",
+            carrier_id="carrier_pl_01",
+            voice_out=True,
+        )
+
+    item = NumberCreateRequest(
+        e164_number="+48500100200",
+        carrier_id="carrier_pl_01",
+        smpp_cid="smpp_pl_01",
+        sip_trunk_id="sip_pl_01",
+        sms_mt=True,
+        sms_mo=True,
+        voice_out=True,
+        voice_in=True,
+    )
+    assert item.sms_mt is True
+    assert item.voice_in is True
