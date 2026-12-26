@@ -75,7 +75,7 @@ class QueueBroker:
             canonical_id = str(uuid.UUID(message_id))
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("Invalid SMS message UUID") from exc
-        if canonical_id != message_id.lower():
+        if canonical_id != message_id:
             raise ValueError("SMS message UUID must be canonical")
 
         await self.connect()
@@ -128,7 +128,7 @@ def parse_sms_job(body: bytes) -> str:
         message_id = str(uuid.UUID(payload["message_id"]))
     except (ValueError, TypeError, AttributeError) as exc:
         raise ValueError("Invalid SMS queue message UUID") from exc
-    if message_id != payload["message_id"].lower():
+    if message_id != payload["message_id"]:
         raise ValueError("SMS queue UUID must be canonical")
     return message_id
 
@@ -177,8 +177,8 @@ async def publish_pending_sms_jobs(stop: asyncio.Event) -> None:
                                     AND m.agg_status = 'QUEUED'
                               )
                             ORDER BY created_at, message_id
-                            FOR UPDATE SKIP LOCKED
                             LIMIT :batch_size
+                            FOR UPDATE SKIP LOCKED
                         """),
                         {"batch_size": PUBLISH_BATCH_SIZE},
                     )
