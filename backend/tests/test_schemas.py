@@ -133,3 +133,12 @@ def test_dlr_part_sequence_is_bounded():
             dlr_state="ENROUTE",
             submitted_at="2026-12-26T12:00:00Z",
         )
+
+
+def test_rotate_request_validates_target_recipient():
+    item = RotateNumberRequest(recipient_e164="+48500100200")
+    assert item.recipient_e164 == "+48500100200"
+    with pytest.raises(ValidationError):
+        RotateNumberRequest(recipient_e164="not-a-number")
+    with pytest.raises(ValidationError):
+        RotateNumberRequest(recipient_e164="+48701234567")
