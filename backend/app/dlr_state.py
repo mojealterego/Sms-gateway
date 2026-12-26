@@ -27,6 +27,8 @@ def aggregate_dlr_states(states: Iterable[str]) -> str:
             return "FAILED" if values[0] == "REJECTD" else "UNDELIV"
         return "PARTIAL"
     if any(value == "EXPIRED" for value in values):
+        if len(values) > 1 and any(value == "DELIVRD" for value in values):
+            return "PARTIAL"
         return "EXPIRED"
     if any(value == "UNKNOWN" for value in values):
         return "UNKNOWN"
