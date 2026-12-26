@@ -31,10 +31,10 @@ def webhook_retry_delay(attempt: int, *, permanent: bool = False) -> int:
 
 
 async def expire_stale_messages() -> int:
-    """Finalize old messages and prevent stale queued work from being sent later."""
+    """Finalize old queued messages and persist matching customer webhooks."""
     async with SessionLocal() as session:
         async with session.begin():
-            await session.execute(
+            expired_jobs = await session.execute(
                 text("""
                     UPDATE sms_outbound_outbox o
                     SET status = 'UNKNOWN',
@@ -43,10 +43,36 @@ async def expire_stale_messages() -> int:
                         updated_at = now()
                     FROM sms_messages m
                     WHERE m.id = o.message_id
-                      AND o.status IN ('BLOCKED', 'PENDING', 'PUBLISHED')
+                      AND o.status IN ('PENDING', 'PUBLISHED')
                       AND m.created_at < now() - INTERVAL '24 hours'
+                    RETURNING o.message_id, o.tenant_id, o.webhook_url
                 """)
             )
+            for row in expired_jobs.mappings().all():
+                if row["webhook_url"]:
+                    await session.execute(
+                        text("""
+                            INSERT INTO webhook_outbox(
+                                tenant_id, event_type, destination_url, payload
+                            )
+                            VALUES(
+                                :tenant, 'sms.unknown', :url,
+                                CAST(:payload AS jsonb)
+                            )
+                        """),
+                        {
+                            "tenant": str(row["tenant_id"]),
+                            "url": row["webhook_url"],
+                            "payload": json.dumps(
+                                {
+                                    "message_id": str(row["message_id"]),
+                                    "agg_status": "UNKNOWN",
+                                    "error_code": "SMS_QUEUE_EXPIRED",
+                                }
+                            ),
+                        },
+                    )
+
             result = await session.execute(
                 text("""
                     UPDATE sms_messages
@@ -73,7 +99,6 @@ async def expire_stale_messages() -> int:
             },
         )
     return len(rows)
-
 
 async def dlr_health_sweeper_once() -> dict[str, int]:
     """Expire missing DLRs, recompute health, and quarantine degraded active DIDs."""
@@ -140,6 +165,28 @@ async def dlr_health_sweeper_once() -> dict[str, int]:
                         "message_id": str(row["id"]),
                         "agg_status": row["agg_status"],
                     }
+                )
+                await session.execute(
+                    text("""
+                        INSERT INTO webhook_outbox(
+                            tenant_id, event_type, destination_url, payload
+                        )
+                        SELECT o.tenant_id, 'sms.dlr', o.webhook_url,
+                               CAST(:payload AS jsonb)
+                        FROM sms_outbound_outbox o
+                        WHERE o.message_id = CAST(:message_id AS uuid)
+                          AND o.webhook_url IS NOT NULL
+                    """),
+                    {
+                        "message_id": str(row["id"]),
+                        "payload": json.dumps(
+                            {
+                                "message_id": str(row["id"]),
+                                "status": row["agg_status"],
+                                "dlr_status": "EXPIRED",
+                            }
+                        ),
+                    },
                 )
 
             health_rows = await session.execute(
