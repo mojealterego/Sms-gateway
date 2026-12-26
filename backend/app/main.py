@@ -19,7 +19,7 @@ from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .number_pool import rotate_sender,select_sender
 from .schemas import ConsentCreate,JasminDlr,JasminMo,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest
-from .security import BudgetGuard,SecurityError,SlidingWindowLimiter,validate_webhook_url,verify_api_key,verify_callback_signature
+from .security import BudgetGuard,SecurityError,SlidingWindowLimiter,check_geo_fencing,enforce_sms_rate_limits,validate_webhook_url,verify_api_key,verify_callback_signature
 from .sms_utils import calculate_segments,normalize_smsc_id
 from .workers import expiry_loop
 from .ws_manager import ws_manager
@@ -76,9 +76,13 @@ async def health_ready(db:AsyncSession=Depends(get_db)):
     return {"status":"ready","sms_mode":settings.jasmin_mode,"voice_mode":settings.freeswitch_mode}
 
 @app.post("/v1/sms/send")
-async def send_sms(payload:SendSmsRequest,tenant:str=Depends(require_api_key),
+async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(require_api_key),
                    idem:str|None=Header(default=None,alias="Idempotency-Key"),
                    db:AsyncSession=Depends(get_db)):
+    try:
+        check_geo_fencing(payload.to)
+    except SecurityError as exc:
+        raise HTTPException(403,str(exc)) from exc
     if not idem or len(idem)>128:
         raise HTTPException(400,"Valid Idempotency-Key is required")
     if payload.pool_strategy==PoolStrategy.pinned_number_id and not payload.pinned_number_id:
@@ -141,8 +145,8 @@ async def send_sms(payload:SendSmsRequest,tenant:str=Depends(require_api_key),
         raise HTTPException(503,str(exc)) from exc
 
     try:
-        await limiter.check(tenant+":"+payload.to)
-        await budget.reserve(tenant,calculated["parts_count"])
+        client_ip=request.client.host if request.client else "unknown"
+        await enforce_sms_rate_limits(tenant,client_ip,payload.to,calculated["parts_count"])
     except SecurityError as exc:
         async with db.begin():
             await db.execute(text("UPDATE sms_messages SET agg_status='FAILED',finalized_at=now() WHERE id=:id"),{"id":message_id})
