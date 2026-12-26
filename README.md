@@ -75,6 +75,20 @@ Nowa instalacja otrzymuje tabelę z \`db/init.sql\`. Backend wymaga \`RABBITMQ_U
 
 
 
+
+## Frontend — skrzynka SMS, pula numerów i softphone
+
+Panel React udostępnia trzy sekcje: **Skrzynka SMS 2-Way**, **Pula numerów** oraz **Softphone & CDR**. Klucz API operatora wpisuje się w UI i jest przechowywany w \`sessionStorage\` bieżącej karty; nie jest częścią Vite bundle ani zmienną \`VITE_API_KEY\`.
+
+- Skrzynka obsługuje wątki Sticky Sender, wysyłkę SMS z wyborem strategii nadawcy, podgląd kodowania i segmentów oraz odświeżanie statusów przez WebSocket.
+- Symulacja MO działa tylko w \`jasmin_mode=simulator\` i wymaga aktywnego, zweryfikowanego numeru z capability \`sms_mo\`.
+- Nowy numer jest dodawany w \`QUARANTINE\` z wyłączonymi capabilities. UI nie pozwala go aktywować, dopóki backend nie zapisze \`verified_at\`; samo dodanie wpisu nie jest dowodem własności DID.
+- Rotacja numeru używa tenant-scoped endpointu backendu. Nie jest wykonywana lokalnie w przeglądarce.
+- Softphone pobiera token SIP/TURN przez API, rejestruje SIP.js, a click-to-call wykonuje przez backend. Lista prezentowanych CLI pochodzi wyłącznie z \`allowed_clips\`; nie ma bezpośredniego SIP INVITE do dowolnego celu ani nagłówka \`X-Verified-CLIP\` wprowadzającego CLI.
+- W trybie SIP \`freeswitch_mode=esl\` wymagane są działający Kamailio WSS, FreeSWITCH ESL, TURN i aktywny zweryfikowany numer Voice-out. Tryb symulatora nie rejestruje prawdziwego agenta SIP.
+- Zdarzenia WebSocket używają koperty z polem \`type\` (np. \`sms.dlr\`, \`sms.received\`, \`number.quarantined\`, \`call.incoming\`, \`call.status\`). Po zerwaniu transportu frontend ponawia połączenie z ograniczonym backoffem.
+- Nagrywanie rozmów pozostaje wyłączone. Czas oczekiwania na INVITE agenta po click-to-call wynosi 45 sekund; timeout nie odblokowuje automatycznie kolejnego originate. Operator musi rozstrzygnąć wynik przez CDR.
+
 ## WebRTC softphone
 
 \`frontend/src/webrtcPhone.ts\` rejestruje agenta przez SIP.js 0.21.2 i odbiera sesje SIP/WebRTC. Konstruktor wymaga elementu audio, callbacków UI oraz instancji \`ApiClient\`:
