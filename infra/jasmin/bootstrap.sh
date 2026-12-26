@@ -240,6 +240,8 @@ def ensure_mt_route(cli, order, expected_type, expected_connectors, fid, rate="0
     cli.interactive("mtrouter -a", fields)
 
 def ensure_mo_route(cli, order, connector_id):
+    if str(order) != "0":
+        raise RuntimeError("Jasmin DefaultRoute is fixed at order 0; set JASMIN_MO_ROUTE_ORDER=0")
     listing = cli.command("morouter -l")
     if re.search(r"(?m)^\s*#" + re.escape(str(order)) + r"\s", listing):
         details = cli.command(f"morouter -s {order}")
