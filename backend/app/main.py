@@ -418,9 +418,16 @@ async def webrtc_token(tenant:str=Depends(require_api_key)):
 @app.post("/v1/voice/calls")
 async def voice_call(payload:VoiceCallRequest,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
     number=await verify_clip_ownership(db,tenant,payload.from_number_id)
+    if payload.record:
+        raise HTTPException(409,"Call recording is disabled until consent, participant notice, access control and retention are implemented")
+    if not number.get("sip_trunk_id"):
+        raise HTTPException(503,"Verified voice number has no configured SIP trunk")
     await db.commit()
     try:
-        call=await freeswitch.originate(number["e164_number"],payload.to)
+        call=await freeswitch.originate_click_to_call(
+            number["e164_number"], payload.to, payload.agent_ext,
+            number.get("sip_trunk_id") or "", record=payload.record,
+        )
     except FreeSwitchError as exc:
         raise HTTPException(503,str(exc)) from exc
     call_id=uuid.UUID(call.removeprefix("SIM-CALL-").removeprefix("FS-CALL-")) if call.startswith(("SIM-CALL-","FS-CALL-")) else uuid.uuid4()
