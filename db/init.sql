@@ -1,62 +1,249 @@
+-- PL Telco Gateway schema.
+-- This script is executed by the official PostgreSQL image only on an empty
+-- data directory. CREATE/ALTER statements are idempotent for safe re-runs.
+-- Existing installations need a reviewed migration; init scripts are not
+-- automatically replayed against an already initialized named volume.
+
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE TABLE IF NOT EXISTS tenants(
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(),name VARCHAR(160) NOT NULL,
- status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' CHECK(status IN('ACTIVE','SUSPENDED')),
- created_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS number_pool(
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id UUID NOT NULL REFERENCES tenants(id),
- e164_number VARCHAR(16) NOT NULL UNIQUE CHECK(e164_number ~ '^\+48[1-9][0-9]{8}$'),
- carrier_id VARCHAR(32) NOT NULL,smpp_cid VARCHAR(64),sip_trunk_id VARCHAR(64),
- capabilities JSONB NOT NULL DEFAULT '{"sms_mt":false,"sms_mo":false,"voice_out":false,"voice_in":false}'::jsonb,
- status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' CHECK(status IN('ACTIVE','QUARANTINE','DISABLED')),
- verified_at TIMESTAMPTZ,verification_reference VARCHAR(128),
- dlr_health_pct NUMERIC(5,2) NOT NULL DEFAULT 100 CHECK(dlr_health_pct BETWEEN 0 AND 100),
- daily_sms_cap INT NOT NULL DEFAULT 2000 CHECK(daily_sms_cap>0),last_assigned_at TIMESTAMPTZ,
- created_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE INDEX IF NOT EXISTS ix_number_pool_tenant_status ON number_pool(tenant_id,status);
-CREATE TABLE IF NOT EXISTS sticky_sender_routes(
- tenant_id UUID NOT NULL REFERENCES tenants(id),recipient_e164 VARCHAR(16) NOT NULL CHECK(recipient_e164 ~ '^\+48[1-9][0-9]{8}$'),
- number_id UUID NOT NULL REFERENCES number_pool(id),assigned_agent UUID,last_activity TIMESTAMPTZ NOT NULL DEFAULT now(),
- expires_at TIMESTAMPTZ,PRIMARY KEY(tenant_id,recipient_e164));
-CREATE TABLE IF NOT EXISTS sms_messages(
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id UUID NOT NULL REFERENCES tenants(id),thread_id UUID NOT NULL,
- direction VARCHAR(2) NOT NULL CHECK(direction IN('MT','MO')),number_id UUID NOT NULL REFERENCES number_pool(id),
- remote_e164 VARCHAR(16) NOT NULL,body TEXT NOT NULL,encoding VARCHAR(8) NOT NULL CHECK(encoding IN('GSM7','UCS2')),
- parts_count SMALLINT NOT NULL DEFAULT 1 CHECK(parts_count BETWEEN 1 AND 10),
- agg_status VARCHAR(20) NOT NULL DEFAULT 'QUEUED' CHECK(agg_status IN('QUEUED','SENT','ENROUTE','DELIVRD','PARTIAL','UNDELIV','EXPIRED','UNKNOWN','FAILED','RECEIVED')),
- provider_message_id VARCHAR(128),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),finalized_at TIMESTAMPTZ);
-CREATE INDEX IF NOT EXISTS ix_sms_thread ON sms_messages(tenant_id,thread_id,created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_sms_age ON sms_messages(agg_status,created_at);
-CREATE TABLE IF NOT EXISTS sms_parts_dlr(
- id BIGSERIAL PRIMARY KEY,message_id UUID NOT NULL REFERENCES sms_messages(id) ON DELETE CASCADE,
- part_seq SMALLINT NOT NULL,carrier_id VARCHAR(32) NOT NULL,smsc_msg_id VARCHAR(128) NOT NULL,
- dlr_state VARCHAR(20) NOT NULL DEFAULT 'ENROUTE',network_err VARCHAR(32),raw_dlr_payload JSONB,
- submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),done_at TIMESTAMPTZ,UNIQUE(carrier_id,smsc_msg_id));
-CREATE INDEX IF NOT EXISTS ix_dlr_message ON sms_parts_dlr(message_id,part_seq);
-CREATE TABLE IF NOT EXISTS voice_cdrs(
- call_uuid UUID PRIMARY KEY,tenant_id UUID NOT NULL REFERENCES tenants(id),number_id UUID NOT NULL REFERENCES number_pool(id),
- direction VARCHAR(8) NOT NULL CHECK(direction IN('OUTBOUND','INBOUND')),caller_e164 VARCHAR(16) NOT NULL,
- callee_e164 VARCHAR(16) NOT NULL,sip_hangup_code SMALLINT,billsec INT NOT NULL DEFAULT 0,
- recording_uri TEXT,consent_basis VARCHAR(32),started_at TIMESTAMPTZ NOT NULL DEFAULT now(),ended_at TIMESTAMPTZ);
-CREATE INDEX IF NOT EXISTS ix_cdr_started ON voice_cdrs(tenant_id,started_at DESC);
-CREATE TABLE IF NOT EXISTS consent_registry(
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id UUID NOT NULL REFERENCES tenants(id),
- recipient_e164 VARCHAR(16) NOT NULL,purpose VARCHAR(24) NOT NULL CHECK(purpose IN('MARKETING','SERVICE','VOICE_RECORDING')),
- status VARCHAR(16) NOT NULL CHECK(status IN('ACTIVE','WITHDRAWN')),legal_basis VARCHAR(40) NOT NULL,
- source VARCHAR(80) NOT NULL,evidence_reference VARCHAR(256),granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
- withdrawn_at TIMESTAMPTZ,UNIQUE(tenant_id,recipient_e164,purpose));
-CREATE TABLE IF NOT EXISTS opt_outs(
- tenant_id UUID NOT NULL REFERENCES tenants(id),recipient_e164 VARCHAR(16) NOT NULL,
- source VARCHAR(24) NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(tenant_id,recipient_e164));
-CREATE TABLE IF NOT EXISTS api_idempotency(
- tenant_id UUID NOT NULL REFERENCES tenants(id),idempotency_key VARCHAR(128) NOT NULL,
- request_hash CHAR(64) NOT NULL,response_json JSONB,status VARCHAR(16) NOT NULL DEFAULT 'IN_PROGRESS'
- CHECK(status IN('IN_PROGRESS','COMPLETED','FAILED')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
- PRIMARY KEY(tenant_id,idempotency_key));
-CREATE TABLE IF NOT EXISTS webhook_outbox(
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id UUID NOT NULL REFERENCES tenants(id),event_type VARCHAR(64) NOT NULL,
- destination_url TEXT NOT NULL,payload JSONB NOT NULL,attempts SMALLINT NOT NULL DEFAULT 0,
- next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),delivered_at TIMESTAMPTZ,last_error TEXT,
- created_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE INDEX IF NOT EXISTS ix_webhook_pending ON webhook_outbox(next_attempt_at) WHERE delivered_at IS NULL;
-INSERT INTO tenants(id,name) VALUES('00000000-0000-4000-8000-000000000001','Local development tenant') ON CONFLICT(id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS tenants (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(160) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE'
+        CHECK (status IN ('ACTIVE', 'SUSPENDED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 1. Verified Polish DID inventory. A number is not usable until verified_at
+-- is populated by an operator-provisioning workflow.
+CREATE TABLE IF NOT EXISTS number_pool (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    e164_number VARCHAR(16) NOT NULL UNIQUE
+        CHECK (e164_number ~ '^\\+48[1-9][0-9]{8}$'),
+    carrier_id VARCHAR(32) NOT NULL,
+    smpp_cid VARCHAR(64),
+    sip_trunk_id VARCHAR(64),
+    capabilities JSONB NOT NULL DEFAULT
+        '{"sms_mt":false,"sms_mo":false,"voice_out":false,"voice_in":false}'::jsonb
+        CHECK (jsonb_typeof(capabilities) = 'object'),
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
+        CHECK (status IN ('ACTIVE', 'QUARANTINE', 'DISABLED')),
+    verified_at TIMESTAMPTZ,
+    verification_reference VARCHAR(128),
+    dlr_health_pct NUMERIC(5,2) NOT NULL DEFAULT 100.00
+        CHECK (dlr_health_pct BETWEEN 0 AND 100),
+    daily_sms_cap INT NOT NULL DEFAULT 2000 CHECK (daily_sms_cap > 0),
+    last_assigned_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS ix_number_pool_tenant_status
+    ON number_pool (tenant_id, status);
+CREATE INDEX IF NOT EXISTS ix_number_pool_eligible
+    ON number_pool (tenant_id, last_assigned_at NULLS FIRST, created_at)
+    WHERE status = 'ACTIVE' AND verified_at IS NOT NULL;
+
+-- 2. Sticky sender mapping. Composite primary key guarantees one active
+-- route per tenant/recipient; number_pool ownership is checked by application.
+CREATE TABLE IF NOT EXISTS sticky_sender_routes (
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    recipient_e164 VARCHAR(16) NOT NULL
+        CHECK (recipient_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+    number_id UUID NOT NULL REFERENCES number_pool(id),
+    assigned_agent UUID,
+    last_activity TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ,
+    PRIMARY KEY (tenant_id, recipient_e164)
+);
+
+CREATE INDEX IF NOT EXISTS ix_sticky_number_id
+    ON sticky_sender_routes (number_id, recipient_e164);
+CREATE INDEX IF NOT EXISTS ix_sticky_expiry
+    ON sticky_sender_routes (expires_at)
+    WHERE expires_at IS NOT NULL;
+
+-- 3. Consent and opt-out records. Consent is purpose-scoped and withdrawal
+-- is retained as evidence instead of deleting the original record.
+CREATE TABLE IF NOT EXISTS consent_registry (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    recipient_e164 VARCHAR(16) NOT NULL
+        CHECK (recipient_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+    purpose VARCHAR(24) NOT NULL
+        CHECK (purpose IN ('MARKETING', 'SERVICE', 'VOICE_RECORDING')),
+    status VARCHAR(16) NOT NULL
+        CHECK (status IN ('ACTIVE', 'WITHDRAWN')),
+    legal_basis VARCHAR(40) NOT NULL,
+    source VARCHAR(80) NOT NULL,
+    evidence_reference VARCHAR(256),
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    withdrawn_at TIMESTAMPTZ,
+    UNIQUE (tenant_id, recipient_e164, purpose),
+    CHECK (
+        (status = 'ACTIVE' AND withdrawn_at IS NULL)
+        OR (status = 'WITHDRAWN' AND withdrawn_at IS NOT NULL)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS ix_consent_active_lookup
+    ON consent_registry (tenant_id, recipient_e164, purpose)
+    WHERE status = 'ACTIVE';
+
+CREATE TABLE IF NOT EXISTS opt_outs (
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    recipient_e164 VARCHAR(16) NOT NULL
+        CHECK (recipient_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+    source VARCHAR(24) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, recipient_e164)
+);
+
+-- 4. SMS MT/MO records. api_idempotency is the single source of truth for
+-- request replay protection; do not duplicate it with a second message key.
+CREATE TABLE IF NOT EXISTS sms_messages (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    thread_id UUID NOT NULL,
+    direction VARCHAR(2) NOT NULL CHECK (direction IN ('MT', 'MO')),
+    number_id UUID NOT NULL REFERENCES number_pool(id),
+    remote_e164 VARCHAR(16) NOT NULL
+        CHECK (remote_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+    body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 6120),
+    encoding VARCHAR(8) NOT NULL CHECK (encoding IN ('GSM7', 'UCS2')),
+    parts_count SMALLINT NOT NULL DEFAULT 1
+        CHECK (parts_count BETWEEN 1 AND 10),
+    agg_status VARCHAR(20) NOT NULL DEFAULT 'QUEUED'
+        CHECK (agg_status IN (
+            'QUEUED', 'SENT', 'ENROUTE', 'DELIVRD', 'PARTIAL',
+            'UNDELIV', 'EXPIRED', 'UNKNOWN', 'FAILED', 'RECEIVED'
+        )),
+    provider_message_id VARCHAR(128),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finalized_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS ix_sms_thread
+    ON sms_messages (tenant_id, thread_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_sms_remote_thread
+    ON sms_messages (tenant_id, remote_e164, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_sms_age
+    ON sms_messages (agg_status, created_at);
+CREATE INDEX IF NOT EXISTS ix_sms_number_day
+    ON sms_messages (number_id, created_at);
+
+-- 5. Per-segment DLR correlation. SMSC IDs are unique per carrier; Jasmin ID
+-- is retained separately for diagnostics and provider-side correlation.
+CREATE TABLE IF NOT EXISTS sms_parts_dlr (
+    id BIGSERIAL PRIMARY KEY,
+    message_id UUID NOT NULL REFERENCES sms_messages(id) ON DELETE CASCADE,
+    part_seq SMALLINT NOT NULL CHECK (part_seq BETWEEN 1 AND 10),
+    carrier_id VARCHAR(32) NOT NULL,
+    jasmin_msg_id VARCHAR(128),
+    smsc_msg_id VARCHAR(128) NOT NULL,
+    dlr_state VARCHAR(20) NOT NULL DEFAULT 'ENROUTE'
+        CHECK (dlr_state IN (
+            'QUEUED', 'SENT', 'ENROUTE', 'DELIVRD',
+            'UNDELIV', 'EXPIRED', 'REJECTD', 'UNKNOWN'
+        )),
+    network_err VARCHAR(32),
+    raw_dlr_payload TEXT,
+    submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    done_at TIMESTAMPTZ,
+    UNIQUE (carrier_id, smsc_msg_id),
+    UNIQUE (message_id, part_seq)
+);
+
+CREATE INDEX IF NOT EXISTS ix_dlr_message
+    ON sms_parts_dlr (message_id, part_seq);
+CREATE INDEX IF NOT EXISTS ix_dlr_jasmin_id
+    ON sms_parts_dlr (jasmin_msg_id)
+    WHERE jasmin_msg_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_dlr_state_time
+    ON sms_parts_dlr (dlr_state, submitted_at);
+
+-- 6. Voice CDR. Recording URI is metadata only; access control and retention
+-- for the actual recording object must be enforced outside this schema.
+CREATE TABLE IF NOT EXISTS voice_cdrs (
+    call_uuid UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    number_id UUID NOT NULL REFERENCES number_pool(id),
+    direction VARCHAR(8) NOT NULL
+        CHECK (direction IN ('OUTBOUND', 'INBOUND')),
+    caller_e164 VARCHAR(16) NOT NULL
+        CHECK (caller_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+    callee_e164 VARCHAR(16) NOT NULL
+        CHECK (callee_e164 ~ '^\\+48[1-9][0-9]{8}$'),
+    sip_hangup_code SMALLINT CHECK (sip_hangup_code BETWEEN 100 AND 699),
+    billsec INT NOT NULL DEFAULT 0 CHECK (billsec >= 0),
+    recording_uri TEXT,
+    consent_basis VARCHAR(32),
+    started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_at TIMESTAMPTZ,
+    CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+
+CREATE INDEX IF NOT EXISTS ix_cdr_started
+    ON voice_cdrs (tenant_id, started_at DESC);
+
+-- 7. Durable API idempotency. A unique tenant/key pair serializes concurrent
+-- retries; the application additionally takes a transaction advisory lock.
+CREATE TABLE IF NOT EXISTS api_idempotency (
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    idempotency_key VARCHAR(128) NOT NULL
+        CHECK (length(idempotency_key) BETWEEN 1 AND 128),
+    request_hash CHAR(64) NOT NULL
+        CHECK (request_hash ~ '^[0-9a-f]{64}$'),
+    response_json JSONB,
+    status VARCHAR(16) NOT NULL DEFAULT 'IN_PROGRESS'
+        CHECK (status IN ('IN_PROGRESS', 'COMPLETED', 'FAILED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, idempotency_key),
+    CHECK (status <> 'COMPLETED' OR response_json IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS ix_idempotency_created
+    ON api_idempotency (created_at);
+
+-- 8. Transactional webhook outbox. The delivery worker must enforce HTTPS,
+-- revalidate DNS/IP at delivery time, use bounded retries and redact errors.
+CREATE TABLE IF NOT EXISTS webhook_outbox (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    event_type VARCHAR(64) NOT NULL,
+    destination_url TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    delivered_at TIMESTAMPTZ,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS ix_webhook_pending
+    ON webhook_outbox (next_attempt_at, created_at)
+    WHERE delivered_at IS NULL;
+
+-- Backward-compatible additions for installations whose tables were created
+-- from an earlier version of this schema. The original init script is not a
+-- migration runner; review existing data before adding new constraints.
+ALTER TABLE number_pool
+    ADD COLUMN IF NOT EXISTS verification_reference VARCHAR(128);
+ALTER TABLE sms_parts_dlr
+    ADD COLUMN IF NOT EXISTS jasmin_msg_id VARCHAR(128);
+ALTER TABLE sms_parts_dlr
+    ADD COLUMN IF NOT EXISTS raw_dlr_payload TEXT;
+
+CREATE INDEX IF NOT EXISTS ix_dlr_jasmin_id
+    ON sms_parts_dlr (jasmin_msg_id)
+    WHERE jasmin_msg_id IS NOT NULL;
+
+-- Keep both the historical local tenant and the current .env.example tenant.
+INSERT INTO tenants (id, name)
+VALUES
+    ('00000000-0000-4000-8000-000000000001', 'Local development tenant'),
+    ('11111111-1111-1111-1111-111111111111', 'SMS gateway development tenant')
+ON CONFLICT (id) DO NOTHING;
+
+-- No DID fixtures are inserted. A +48 number must be provisioned and
+-- verified by an operator workflow before it can carry production traffic.
