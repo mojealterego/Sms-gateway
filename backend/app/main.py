@@ -154,19 +154,21 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
 
     try:
         provider_ids=await jasmin.send_sms(payload.to,sender["e164_number"],calculated["text"],calculated["parts_count"],coding=calculated["data_coding"],message_uuid=message_id)
-        if len(provider_ids)!=calculated["parts_count"]:
-            raise JasminError("Provider did not return one correlatable ID per SMS segment")
+        if len(provider_ids) != 1:
+            raise JasminError("Jasmin must return exactly one correlation ID per submitted logical SMS")
         response={"message_id":message_id,"thread_id":thread_id,"from":sender["e164_number"],
                   "encoding":calculated["encoding"],"parts_count":calculated["parts_count"],
                   "status":"ENROUTE","provider_ids_count":len(provider_ids)}
         async with db.begin():
-            for seq,provider_id in enumerate(provider_ids,1):
-                await db.execute(text("""
-                  INSERT INTO sms_parts_dlr(message_id,part_seq,carrier_id,smsc_msg_id,dlr_state)
-                  VALUES(:message,:seq,:carrier,:smsc,'ENROUTE')
-                  ON CONFLICT(carrier_id,smsc_msg_id) DO NOTHING
-                """),{"message":message_id,"seq":seq,"carrier":sender["carrier_id"],
-                      "smsc":normalize_smsc_id(provider_id)})
+            provider_id = normalize_smsc_id(provider_ids[0])
+            await db.execute(text("""
+              INSERT INTO sms_parts_dlr(
+                message_id,part_seq,carrier_id,jasmin_msg_id,smsc_msg_id,dlr_state
+              )
+              VALUES(:message,1,:carrier,:jasmin_id,:smsc_id,'ENROUTE')
+              ON CONFLICT(carrier_id,smsc_msg_id) DO NOTHING
+            """),{"message":message_id,"carrier":sender["carrier_id"],
+                  "jasmin_id":provider_id,"smsc_id":provider_id})
             await db.execute(text("""
               UPDATE sms_messages SET agg_status='ENROUTE',provider_message_id=:provider WHERE id=:id
             """),{"provider":provider_ids[0],"id":message_id})
