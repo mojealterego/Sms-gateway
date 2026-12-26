@@ -71,6 +71,48 @@ async def enqueue_sms_webhook(
         },
     )
 
+async def refresh_sms_aggregate(db: AsyncSession, message_id: str) -> dict:
+    """Recompute the logical SMS state from its correlated DLR parts."""
+    aggregate = (await db.execute(
+        text("""
+            SELECT CASE
+                WHEN bool_and(d.dlr_state = 'DELIVRD') THEN 'DELIVRD'
+                WHEN bool_or(d.dlr_state IN ('UNDELIV', 'REJECTD')) THEN
+                    CASE
+                        WHEN count(*) = 1 AND bool_or(d.dlr_state = 'REJECTD') THEN 'FAILED'
+                        WHEN count(*) = 1 THEN 'UNDELIV'
+                        ELSE 'PARTIAL'
+                    END
+                WHEN bool_or(d.dlr_state = 'EXPIRED') THEN 'EXPIRED'
+                WHEN bool_or(d.dlr_state = 'UNKNOWN') THEN 'UNKNOWN'
+                ELSE 'ENROUTE'
+            END AS agg_status
+            FROM sms_parts_dlr d
+            WHERE d.message_id = CAST(:message_id AS uuid)
+        """),
+        {"message_id": message_id},
+    )).scalar_one()
+
+    row = (await db.execute(
+        text("""
+            UPDATE sms_messages
+            SET agg_status = :agg_status,
+                finalized_at = CASE
+                    WHEN :agg_status IN ('DELIVRD', 'PARTIAL', 'UNDELIV', 'EXPIRED', 'FAILED', 'UNKNOWN')
+                    THEN COALESCE(finalized_at, now())
+                    ELSE finalized_at
+                END
+            WHERE id = CAST(:message_id AS uuid)
+            RETURNING tenant_id, agg_status
+        """),
+        {"message_id": message_id, "agg_status": aggregate},
+    )).mappings().one()
+    return {
+        "tenant_id": str(row["tenant_id"]),
+        "agg_status": row["agg_status"],
+    }
+
+
 @asynccontextmanager
 async def lifespan(_:FastAPI):
     global worker_tasks
@@ -318,33 +360,69 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
         smsc_id=normalize_smsc_id(payload.message_id)
     except Exception as exc:
         raise HTTPException(422,"Invalid DLR payload") from exc
-    status=jasmin.canonical_status(payload.message_status)
+
+    incoming_status=jasmin.canonical_status(payload.message_status)
+    final_statuses={"DELIVRD","UNDELIV","EXPIRED","REJECTD","FAILED"}
     async with SessionLocal() as db:
         async with db.begin():
-            row=(await db.execute(text("""
-              UPDATE sms_parts_dlr SET dlr_state=:status,network_err=:error,
-                done_at=CASE WHEN :status IN('DELIVRD','EXPIRED','UNDELIV') THEN now() ELSE done_at END
-              WHERE smsc_msg_id=:id RETURNING message_id
-            """),{"status":status,"error":payload.err,"id":smsc_id})).first()
-            if not row:
+            previous=(await db.execute(text("""
+              SELECT message_id,dlr_state
+              FROM sms_parts_dlr
+              WHERE smsc_msg_id=:id
+              FOR UPDATE
+            """),{"id":smsc_id})).mappings().first()
+            if not previous:
                 return {"ack":"unknown_message"}
+
+            previous_status=previous["dlr_state"]
+            effective_status=(
+                previous_status
+                if previous_status in final_statuses and incoming_status not in final_statuses
+                else incoming_status
+            )
             await db.execute(text("""
-              UPDATE sms_messages m SET agg_status=(
-                SELECT CASE WHEN bool_and(d.dlr_state='DELIVRD') THEN 'DELIVRD'
-                  WHEN bool_or(d.dlr_state='UNDELIV') THEN 'PARTIAL'
-                  WHEN bool_or(d.dlr_state='EXPIRED') THEN 'EXPIRED' ELSE 'ENROUTE' END
-                FROM sms_parts_dlr d WHERE d.message_id=m.id
-              ) WHERE m.id=:message
-            """),{"message":row.message_id})
-            tenant=(await db.execute(text("SELECT tenant_id FROM sms_messages WHERE id=:id"),
-                                     {"id":row.message_id})).scalar_one()
-    await ws_manager.publish(str(tenant),{"type":"sms.dlr","message_id":str(row.message_id),"status":status})
+              UPDATE sms_parts_dlr
+              SET dlr_state=:status,
+                  network_err=:error,
+                  done_at=CASE
+                    WHEN :status IN('DELIVRD','EXPIRED','UNDELIV','REJECTD','FAILED')
+                    THEN COALESCE(done_at,now())
+                    ELSE done_at
+                  END
+              WHERE smsc_msg_id=:id
+            """),{"status":effective_status,"error":payload.err,"id":smsc_id})
+
+            message_id=str(previous["message_id"])
+            state=await refresh_sms_aggregate(db,message_id)
+            if effective_status != previous_status:
+                await enqueue_sms_webhook(
+                    db,
+                    message_id,
+                    "sms.dlr",
+                    {
+                        "message_id":message_id,
+                        "status":state["agg_status"],
+                        "dlr_status":effective_status,
+                    },
+                )
+            tenant=state["tenant_id"]
+            aggregate_status=state["agg_status"]
+
+    await ws_manager.publish(
+        tenant,
+        {
+            "type":"sms.dlr",
+            "message_id":message_id,
+            "status":effective_status,
+            "agg_status":aggregate_status,
+        },
+    )
     return {"ack":"accepted"}
 
 
 @app.post("/internal/jasmin/native-dlr", response_class=PlainTextResponse)
 async def jasmin_native_dlr(request: Request, token: str | None = None):
-    """Accept Jasmin native form callbacks; ACK only after the DB transaction commits."""
+    """Accept Jasmin native callbacks; ACK only after the state and webhook commit."""
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/x-www-form-urlencoded":
         raise HTTPException(415, "Expected form-urlencoded Jasmin callback")
@@ -359,57 +437,84 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
     except Exception as exc:
         raise HTTPException(422, "Invalid Jasmin DLR callback") from exc
 
-    status = jasmin.canonical_status(payload.status)
+    incoming_status = jasmin.canonical_status(payload.status)
+    final_statuses = {"DELIVRD", "UNDELIV", "EXPIRED", "REJECTD", "FAILED"}
     tenant = None
     message_id = None
+    effective_status = incoming_status
+    aggregate_status = None
     async with SessionLocal() as db:
         async with db.begin():
-            row = (await db.execute(text("""
-              UPDATE sms_parts_dlr
-              SET dlr_state=:status,
-                  smsc_msg_id=COALESCE(:smsc_id,smsc_msg_id),
-                  network_err=:error,
-                  raw_dlr_payload=:raw,
-                  done_at=CASE WHEN :status IN ('DELIVRD','EXPIRED','UNDELIV','REJECTD')
-                               THEN COALESCE(done_at,now()) ELSE done_at END
+            previous = (await db.execute(text("""
+              SELECT message_id, dlr_state
+              FROM sms_parts_dlr
               WHERE jasmin_msg_id=:jasmin_id
-              RETURNING message_id
-            """), {
-                "status": status,
-                "smsc_id": smsc_id,
-                "error": payload.error,
-                "raw": json.dumps({
-                    "id": payload.jasmin_id, "id_smsc": payload.smsc_id,
-                    "message_status": payload.status, "level": payload.level,
-                    "connector": payload.connector, "err": payload.error,
-                }, separators=(",", ":"), sort_keys=True),
-                "jasmin_id": jasmin_id,
-            })).first()
-            if row:
-                message_id = str(row.message_id)
-                tenant = (await db.execute(
-                    text("SELECT tenant_id FROM sms_messages WHERE id=:id"),
-                    {"id": row.message_id},
-                )).scalar_one()
+              FOR UPDATE
+            """), {"jasmin_id": jasmin_id})).mappings().first()
+
+            if previous:
+                previous_status = previous["dlr_state"]
+                effective_status = (
+                    previous_status
+                    if previous_status in final_statuses and incoming_status not in final_statuses
+                    else incoming_status
+                )
+                message_id = str(previous["message_id"])
                 await db.execute(text("""
-                  UPDATE sms_messages m SET agg_status=(
-                    SELECT CASE
-                      WHEN bool_and(d.dlr_state='DELIVRD') THEN 'DELIVRD'
-                      WHEN bool_or(d.dlr_state='UNDELIV') AND count(*)=1 THEN 'UNDELIV'
-                      WHEN bool_or(d.dlr_state='UNDELIV') THEN 'PARTIAL'
-                      WHEN bool_or(d.dlr_state='EXPIRED') THEN 'EXPIRED'
-                      WHEN bool_or(d.dlr_state='REJECTD') THEN 'FAILED'
-                      ELSE 'ENROUTE' END
-                    FROM sms_parts_dlr d WHERE d.message_id=m.id
-                  ) WHERE m.id=:message
-                """), {"message": row.message_id})
+                  UPDATE sms_parts_dlr
+                  SET dlr_state=:status,
+                      smsc_msg_id=COALESCE(:smsc_id,smsc_msg_id),
+                      network_err=:error,
+                      raw_dlr_payload=:raw,
+                      done_at=CASE
+                        WHEN :status IN ('DELIVRD','EXPIRED','UNDELIV','REJECTD','FAILED')
+                        THEN COALESCE(done_at,now())
+                        ELSE done_at
+                      END
+                  WHERE jasmin_msg_id=:jasmin_id
+                """), {
+                    "status": effective_status,
+                    "smsc_id": smsc_id,
+                    "error": payload.error,
+                    "raw": json.dumps({
+                        "id": payload.jasmin_id,
+                        "id_smsc": payload.smsc_id,
+                        "message_status": payload.status,
+                        "level": payload.level,
+                        "connector": payload.connector,
+                        "err": payload.error,
+                    }, separators=(",", ":"), sort_keys=True),
+                    "jasmin_id": jasmin_id,
+                })
+
+                state = await refresh_sms_aggregate(db, message_id)
+                tenant = state["tenant_id"]
+                aggregate_status = state["agg_status"]
+                if effective_status != previous_status:
+                    await enqueue_sms_webhook(
+                        db,
+                        message_id,
+                        "sms.dlr",
+                        {
+                            "message_id": message_id,
+                            "status": aggregate_status,
+                            "dlr_status": effective_status,
+                        },
+                    )
+
     if not tenant or not message_id:
-        # A DLR can race the /send response and arrive before provider ID persistence.
-        # Do not ACK: Jasmin must retry after the correlation row is committed.
+        # A DLR can race the /send result; return 503 so Jasmin retries later.
         raise HTTPException(503, "Jasmin message correlation is not ready; retry callback")
-    await ws_manager.publish(str(tenant), {
-        "type": "sms.dlr", "message_id": message_id, "status": status,
-    })
+
+    await ws_manager.publish(
+        tenant,
+        {
+            "type": "sms.dlr",
+            "message_id": message_id,
+            "status": effective_status,
+            "agg_status": aggregate_status,
+        },
+    )
     return "ACK/Jasmin"
 
 @app.post("/internal/jasmin/mo")
