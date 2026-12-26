@@ -24,6 +24,7 @@ SMS_QUEUE_NAME = "sms.outbound"
 SMS_DLQ_NAME = "sms.outbound.dlq"
 PUBLISH_BATCH_SIZE = 50
 PUBLISH_INTERVAL_SECONDS = 1.0
+PUBLISH_CONFIRM_TIMEOUT_SECONDS = 10.0
 CONSUMER_PREFETCH = 20
 
 
@@ -96,10 +97,13 @@ class QueueBroker:
         )
         # Publisher confirms are enabled on this channel. The outbox row is
         # marked PUBLISHED only after the broker confirms this persistent job.
-        await self.publisher_channel.default_exchange.publish(
-            message,
-            routing_key=SMS_QUEUE_NAME,
-            mandatory=True,
+        await asyncio.wait_for(
+            self.publisher_channel.default_exchange.publish(
+                message,
+                routing_key=SMS_QUEUE_NAME,
+                mandatory=True,
+            ),
+            timeout=PUBLISH_CONFIRM_TIMEOUT_SECONDS,
         )
 
     async def close(self) -> None:
