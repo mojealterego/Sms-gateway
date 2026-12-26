@@ -409,6 +409,21 @@ async def create_consent(
     if payload.purpose not in {"MARKETING","SERVICE","VOICE_RECORDING"}:
         raise HTTPException(422,"Unsupported consent purpose")
     async with db.begin():
+        if payload.purpose=="MARKETING":
+            suppressed=(await db.execute(text("""
+              SELECT 1 FROM opt_outs
+              WHERE tenant_id=CAST(:tenant AS uuid)
+                AND recipient_e164=:recipient
+              FOR UPDATE
+            """),{
+                "tenant":tenant,
+                "recipient":payload.recipient_e164,
+            })).scalar_one_or_none()
+            if suppressed and not payload.evidence_reference:
+                raise HTTPException(
+                    422,
+                    "Evidence reference is required to grant marketing consent after STOP",
+                )
         await db.execute(text("""
           INSERT INTO consent_registry(
             tenant_id,recipient_e164,purpose,status,legal_basis,source,
