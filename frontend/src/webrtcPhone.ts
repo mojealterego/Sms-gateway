@@ -203,13 +203,16 @@ export class WebRtcPhone {
       this.registerer = registerer;
 
       registerer.stateChange.addListener((state) => {
-        if (generation !== this.lifecycleGeneration) {
+        if (
+          generation !== this.lifecycleGeneration ||
+          this.registerer !== registerer
+        ) {
           return;
         }
 
-        if (state === RegistererState.Registered && !this.session) {
+        if (state === RegistererState.Registered && !this.session && !this.connecting) {
           this.emitState("REGISTERED");
-        } else if (state === RegistererState.Unregistered && !this.session) {
+        } else if (state === RegistererState.Unregistered && !this.session && !this.connecting) {
           this.emitState("OFFLINE", "Rejestracja SIP została utracona.");
         }
       });
@@ -602,7 +605,10 @@ export class WebRtcPhone {
   }
 
   private currentPhoneState(): PhoneState {
-    if (this.session?.state === SessionState.Established) {
+    if (
+      this.session?.state === SessionState.Established ||
+      this.session?.state === SessionState.Terminating
+    ) {
       return "IN_CALL";
     }
     if (this.session) {
