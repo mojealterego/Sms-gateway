@@ -253,6 +253,16 @@ class MockMoSimulateRequest(APIModel):
         return _validate_polish_number(value)
 
 
+class InboundRouteRequest(APIModel):
+    caller: str
+    did: str
+
+    @field_validator("caller", "did")
+    @classmethod
+    def validate_numbers(cls, value: str) -> str:
+        return _validate_polish_number(value)
+
+
 class JasminDlr(APIModel):
     message_id: str = Field(min_length=1, max_length=128)
     message_status: str = Field(min_length=1, max_length=32)
