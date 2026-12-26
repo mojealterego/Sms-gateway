@@ -168,15 +168,19 @@ def ensure_group(cli, gid):
 
 def ensure_user(cli, uid, username, password, gid):
     listing = cli.command("user -l")
-    mode = f"user -u {uid}" if contains_id(listing, uid) else "user -a"
-    cli.interactive(mode, [
-        f"uid {uid}", f"username {username}", f"password {password}", f"gid {gid}",
+    exists = contains_id(listing, uid)
+    mode = f"user -u {uid}" if exists else "user -a"
+    fields = [
+        f"username {username}", f"password {password}", f"gid {gid}",
         "mt_messaging_cred authorization http_send yes",
         "mt_messaging_cred authorization http_dlr_method yes",
         "mt_messaging_cred authorization dlr_level yes",
         "mt_messaging_cred authorization http_long_content yes",
         "mt_messaging_cred valuefilter priority ^[0-3]$",
-    ])
+    ]
+    if not exists:
+        fields.append(f"uid {uid}")
+    cli.interactive(mode, fields)
     print("Jasmin HTTP API user configured.")
 
 def ensure_smpp(cli, cid, host, port, username, password, ssl, tps):
@@ -193,13 +197,18 @@ def ensure_smpp(cli, cid, host, port, username, password, ssl, tps):
         raise RuntimeError(f"Invalid TPS limit for {cid}")
 
     listing = cli.command("smppccm -l")
-    mode = f"smppccm -u {cid}" if contains_id(listing, cid) else "smppccm -a"
+    exists = contains_id(listing, cid)
+    mode = f"smppccm -u {cid}" if exists else "smppccm -a"
+    if exists:
+        cli.command(f"smppccm -0 {cid}")
     fields = [
-        f"cid {cid}", f"host {host}", f"port {port}",
+        f"host {host}", f"port {port}",
         f"username {username}", f"password {password}",
         "bind transceiver", f"ssl {ssl.lower()}",
         f"submit_throughput {tps}", "dlr_msgid 0", "logprivacy yes",
     ]
+    if not exists:
+        fields.insert(0, f"cid {cid}")
     cli.interactive(mode, fields)
     cli.command(f"smppccm -1 {cid}")
     print(f"SMPP connector configured and start requested: {cid}")
