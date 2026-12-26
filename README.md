@@ -88,6 +88,20 @@ Endpoint `POST /v1/voice/calls` sprawdza w bazie tenant, aktywność numeru, `ve
 
 Routing przychodzących DID do użytkowników nie jest jeszcze aktywny: nie ma tenantowego mapowania DID → agent/konto SIP, dlatego dialplan odrzuca nierozpoznane połączenia zamiast kierować je do stałego `agent1001`. Nagrywanie rozmów jest wyłączone do czasu wdrożenia weryfikacji zgody `VOICE_RECORDING`, komunikatu dla uczestników, kontroli dostępu i retencji. Konfiguracja dialplanu nie zastępuje walidacji numeru w backendzie ani zabezpieczenia profilu SIP/ACL.
 
+
+### Click-to-call przez FreeSWITCH ESL
+
+Endpoint `POST /v1/voice/calls` wykonuje połączenie w modelu click-to-call: najpierw wybiera lokalnego agenta `user/{agent_ext}@{SIP_DOMAIN}`, a następnie łączy jego kanał z numerem odbiorcy przez trunk przypisany do zweryfikowanego numeru CLI w `number_pool.sip_trunk_id`. Klient API nie może sam wskazać trunku. `SIP_ALLOWED_AGENT_EXTENSIONS` ogranicza rozszerzenia, a `SIP_ALLOWED_TRUNKS` ogranicza trunk IDs. Obie listy przyjmują identyfikatory rozdzielone przecinkami.
+
+Przykładowa konfiguracja:
+- `SIP_DOMAIN=pbx.example.com`
+- `SIP_ALLOWED_AGENT_EXTENSIONS=agent1001,agent1002`
+- `SIP_ALLOWED_TRUNKS=pl_carrier`
+
+Wymagany numer CLI musi należeć do tenanta, mieć status `ACTIVE`, `verified_at` oraz capability `voice_out=true`. Trunk jest pobierany z tego rekordu i musi występować na allowliście. ESL pozostaje dostępny wyłącznie w prywatnej sieci backendu.
+
+Nagrywanie jest wyłączone. Żądanie `record=true` zostaje odrzucone, dopóki nie będzie wdrożona weryfikacja zgody `VOICE_RECORDING`, komunikat dla wszystkich uczestników, kontrola dostępu do plików i polityka retencji. Odpowiedź `+OK` z ESL oznacza przyjęcie polecenia originate, a nie potwierdzenie odebrania ani zakończenia połączenia. Pełne statusy rozmowy wymagają osobnego odbiornika zdarzeń ESL i synchronizacji CDR.
+
 ## Bezpieczeństwo i prywatność
 
 - Używaj wyłącznie numerów, do których tenant ma udokumentowane uprawnienie.
