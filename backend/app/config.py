@@ -62,6 +62,14 @@ class Settings(BaseSettings):
     sip_domain: str = "localhost"
     sip_allowed_agent_extensions: str = "agent1001"
     sip_allowed_trunks: str = "pl_carrier"
+    sip_allowed_origin: str = ""
+    pl_sip_realm: str = ""
+    pl_sip_proxy: str = ""
+    pl_sip_username: str = ""
+    pl_sip_password: SecretStr = SecretStr("")
+    pl_sip_transport: Literal["udp", "tcp", "tls"] = "tls"
+    pl_sip_register: bool = True
+    public_ip: str = ""
 
     # Coturn REST credentials.
     turn_host: str = "localhost"
@@ -132,6 +140,45 @@ class Settings(BaseSettings):
             raise ValueError("Service URL must be an absolute URL")
         if parsed.username or parsed.password:
             raise ValueError("Credentials must not be embedded in service URLs")
+        return value
+
+    @field_validator("sip_domain", "pl_sip_realm", "pl_sip_proxy")
+    @classmethod
+    def validate_sip_hostnames(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return value
+        if len(value) > 253 or any(
+            not label
+            or len(label) > 63
+            or not __import__("re").fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
+            for label in value.rstrip(".").split(".")
+        ):
+            raise ValueError("SIP domain/realm/proxy must be a valid DNS hostname or IP literal")
+        return value
+
+    @field_validator("sip_allowed_origin")
+    @classmethod
+    def validate_sip_allowed_origin(cls, value: str) -> str:
+        if not value:
+            return value
+        parsed = urlsplit(value)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+            raise ValueError("SIP_ALLOWED_ORIGIN must be an HTTPS origin without path, credentials or query")
+        return value.rstrip("/")
+
+    @field_validator("public_ip")
+    @classmethod
+    def validate_public_ip(cls, value: str) -> str:
+        value = value.strip()
+        if value:
+            import ipaddress
+            try:
+                parsed = ipaddress.ip_address(value)
+            except ValueError as exc:
+                raise ValueError("PUBLIC_IP must be a literal IPv4 or IPv6 address") from exc
+            if not parsed.is_global:
+                raise ValueError("PUBLIC_IP must be globally routable")
         return value
 
     @field_validator("turn_urls")
@@ -207,19 +254,36 @@ class Settings(BaseSettings):
         if self.freeswitch_mode == "esl" and len(reveal_secret(self.freeswitch_password)) < 16:
             raise ValueError("FREESWITCH_PASSWORD must contain at least 16 characters in ESL mode")
 
-        for name, url in {
-            "JASMIN_HTTP_URL": self.jasmin_http_url,
-            "JASMIN_DLR_URL": self.jasmin_dlr_url,
-            "SIP_WSS_URL": self.sip_wss_url,
-        }.items():
-            parsed = urlsplit(url)
-            if parsed.scheme not in {"https", "wss"}:
-                raise ValueError(f"{name} must use TLS in production")
+        jasmin_http = urlsplit(self.jasmin_http_url)
+        if jasmin_http.scheme != "https" and not (
+            jasmin_http.scheme == "http" and jasmin_http.hostname == "jasmin" and jasmin_http.port == 1401
+        ):
+            raise ValueError("JASMIN_HTTP_URL must use HTTPS, or private Compose http://jasmin:1401")
+        dlr_url = urlsplit(self.jasmin_dlr_url)
+        if dlr_url.scheme != "https" and not (
+            dlr_url.scheme == "http" and dlr_url.hostname == "backend" and dlr_url.port == 8000
+            and dlr_url.path == "/internal/jasmin/native-dlr"
+        ):
+            raise ValueError("JASMIN_DLR_URL must use HTTPS, or private Compose http://backend:8000/internal/jasmin/native-dlr")
+        wss = urlsplit(self.sip_wss_url)
+        if wss.scheme != "wss" or not wss.hostname:
+            raise ValueError("SIP_WSS_URL must use wss:// in production")
+        if wss.hostname.lower() != self.sip_domain.lower():
+            raise ValueError("SIP_WSS_URL hostname must match SIP_DOMAIN")
 
         if self.freeswitch_mode == "esl" and self.freeswitch_host in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("FREESWITCH_HOST must point to the configured ESL service in production")
         if self.freeswitch_mode == "esl" and self.sip_domain == "localhost":
             raise ValueError("SIP_DOMAIN must be configured for click-to-call in production")
+        if self.freeswitch_mode == "esl":
+            if not self.pl_sip_realm or not self.pl_sip_proxy or not self.pl_sip_username:
+                raise ValueError("PL_SIP_REALM, PL_SIP_PROXY and PL_SIP_USERNAME are required for production ESL mode")
+            if len(reveal_secret(self.pl_sip_password)) < 16:
+                raise ValueError("PL_SIP_PASSWORD must contain at least 16 characters for production ESL mode")
+            if not self.sip_allowed_origin:
+                raise ValueError("SIP_ALLOWED_ORIGIN must be configured for production WSS")
+            if not self.public_ip:
+                raise ValueError("PUBLIC_IP must be a globally routable IP for production voice")
         if self.freeswitch_mode == "esl" and not self.sip_allowed_agent_extensions_list:
             raise ValueError("SIP_ALLOWED_AGENT_EXTENSIONS must contain at least one authorized extension")
         if self.freeswitch_mode == "esl" and not self.sip_allowed_trunks_list:
