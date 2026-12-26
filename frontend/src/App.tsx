@@ -665,6 +665,9 @@ export default function App() {
   }
 
   async function handleCall(): Promise<void> {
+    if (phoneActionState === "Loading") {
+      return;
+    }
     const phone = phoneRef.current;
     if (!selectedClip) {
       setNotice("Brak aktywnego, zweryfikowanego numeru CLI zwróconego przez backend.");
@@ -814,6 +817,7 @@ export default function App() {
   const canCall =
     selectedClip !== null &&
     callTarget.trim().length > 0 &&
+    phoneActionState !== "Loading" &&
     (voiceMode === "SIMULATOR" || (voiceMode === "ESL" && phoneState === "REGISTERED"));
   const hasPendingCall = phoneState === "CALLING";
   const isPhoneBusy = phoneState === "CALLING" || phoneState === "RINGING" || phoneState === "IN_CALL";
@@ -1215,7 +1219,11 @@ export default function App() {
 
             <div className="row" style={{ marginTop: 10, flexWrap: "wrap" }}>
               <button type="button" className="primary" onClick={() => void handleCall()} disabled={!canCall}>
-                Zadzwoń przez Click-to-Call
+                {phoneActionState === "Loading"
+                  ? "Inicjowanie…"
+                  : voiceMode === "SIMULATOR"
+                    ? "Symuluj Click-to-Call"
+                    : "Zadzwoń przez Click-to-Call"}
               </button>
               {phoneState === "RINGING" && (
                 <>
