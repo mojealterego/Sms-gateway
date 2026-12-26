@@ -1263,7 +1263,6 @@ async def voice_call(
             await db.execute(text("""
               UPDATE voice_cdrs
               SET origination_status=:status,
-                  sip_hangup_code=CASE WHEN :failed THEN 503 ELSE NULL END,
                   ended_at=CASE WHEN :failed THEN now() ELSE NULL END
               WHERE call_uuid=:id
                 AND origination_status='ORIGINATING'
@@ -1316,7 +1315,7 @@ async def voice_call(
 
     event_data={
         "call_uuid":str(call_uuid),
-        "status":"ORIGINATING",
+        "status":"ACCEPTED",
         "direction":"OUTBOUND",
         "caller_e164":number["e164_number"],
         "callee_e164":payload.to,
