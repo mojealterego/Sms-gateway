@@ -128,6 +128,8 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
                     raise HTTPException(409,"Idempotency key reused with different request")
                 if old["response_json"]:
                     return dict(old["response_json"])
+                if old["status"] == "FAILED":
+                    raise HTTPException(409,"Previous request failed; use a new Idempotency-Key")
                 raise HTTPException(409,"Original request is still in progress")
             sender=await select_sender(db,tenant,payload.to,payload.pool_strategy,payload.pinned_number_id,parts_count=calculated["parts_count"])
             await db.execute(text("""
@@ -140,6 +142,10 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
               INSERT INTO api_idempotency(tenant_id,idempotency_key,request_hash,status)
               VALUES(:tenant,:key,:hash,'IN_PROGRESS')
             """),{"tenant":tenant,"key":idem,"hash":digest})
+            await db.execute(text("""
+              INSERT INTO sms_outbound_outbox(message_id,tenant_id,status,webhook_url)
+              VALUES(:message,:tenant,'BLOCKED',:webhook_url)
+            """),{"message":message_id,"tenant":tenant,"webhook_url":payload.webhook_url})
     except HTTPException:
         raise
     except LookupError as exc:
@@ -150,51 +156,39 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
         await enforce_sms_rate_limits(tenant,client_ip,payload.to,calculated["parts_count"])
     except SecurityError as exc:
         async with db.begin():
-            await db.execute(text("UPDATE sms_messages SET agg_status='FAILED',finalized_at=now() WHERE id=:id"),{"id":message_id})
-            await db.execute(text("UPDATE api_idempotency SET status='FAILED' WHERE tenant_id=:tenant AND idempotency_key=:key"),{"tenant":tenant,"key":idem})
-        raise HTTPException(429,str(exc)) from exc
-
-    try:
-        provider_ids=await jasmin.send_sms(payload.to,sender["e164_number"],calculated["text"],calculated["parts_count"],coding=calculated["data_coding"],message_uuid=message_id)
-        if len(provider_ids) != 1:
-            raise JasminError("Jasmin must return exactly one correlation ID per submitted logical SMS")
-        response={"message_id":message_id,"thread_id":thread_id,"from":sender["e164_number"],
-                  "encoding":calculated["encoding"],"parts_count":calculated["parts_count"],
-                  "status":"ENROUTE","provider_ids_count":len(provider_ids)}
-        async with db.begin():
-            provider_id = normalize_smsc_id(provider_ids[0])
             await db.execute(text("""
-              INSERT INTO sms_parts_dlr(
-                message_id,part_seq,carrier_id,jasmin_msg_id,smsc_msg_id,dlr_state
-              )
-              VALUES(:message,1,:carrier,:jasmin_id,NULL,'ENROUTE')
-              ON CONFLICT(carrier_id,smsc_msg_id) DO NOTHING
-            """),{"message":message_id,"carrier":sender["carrier_id"],
-                  "jasmin_id":provider_id})
-            await db.execute(text("""
-              UPDATE sms_messages SET agg_status='ENROUTE',provider_message_id=:provider WHERE id=:id
-            """),{"provider":provider_ids[0],"id":message_id})
-            await db.execute(text("""
-              UPDATE api_idempotency SET status='COMPLETED',response_json=CAST(:response AS jsonb)
-              WHERE tenant_id=:tenant AND idempotency_key=:key
-            """),{"response":json.dumps(response),"tenant":tenant,"key":idem})
-            if payload.webhook_url:
-                await db.execute(text("""
-                  INSERT INTO webhook_outbox(tenant_id,event_type,destination_url,payload)
-                  VALUES(:tenant,'sms.accepted',:url,CAST(:response AS jsonb))
-                """),{"tenant":tenant,"url":payload.webhook_url,"response":json.dumps(response)})
-        await ws_manager.publish(tenant,{"type":"sms.status",**response})
-        return response
-    except Exception as exc:
-        logger.error("sms_submission_failed message_id=%s error_type=%s",message_id,type(exc).__name__)
-        async with db.begin():
-            await db.execute(text("""
-              UPDATE sms_messages SET agg_status='UNKNOWN' WHERE id=:id AND agg_status='QUEUED'
+              UPDATE sms_messages
+              SET agg_status='FAILED',finalized_at=now()
+              WHERE id=:id AND agg_status='QUEUED'
             """),{"id":message_id})
             await db.execute(text("""
-              UPDATE api_idempotency SET status='FAILED' WHERE tenant_id=:tenant AND idempotency_key=:key
+              UPDATE sms_outbound_outbox
+              SET status='FAILED',last_error_code='RATE_LIMITED',completed_at=now(),updated_at=now()
+              WHERE message_id=:id AND status='BLOCKED'
+            """),{"id":message_id})
+            await db.execute(text("""
+              UPDATE api_idempotency SET status='FAILED'
+              WHERE tenant_id=:tenant AND idempotency_key=:key
             """),{"tenant":tenant,"key":idem})
-        raise HTTPException(502,"Provider result uncertain; inspect message status before retry") from exc
+        raise HTTPException(429,str(exc)) from exc
+
+    response={"message_id":message_id,"thread_id":thread_id,"from":sender["e164_number"],
+              "encoding":calculated["encoding"],"parts_count":calculated["parts_count"],
+              "status":"QUEUED"}
+    async with db.begin():
+        promoted=await db.execute(text("""
+          UPDATE sms_outbound_outbox
+          SET status='PENDING',updated_at=now()
+          WHERE message_id=:id AND status='BLOCKED'
+        """),{"id":message_id})
+        if promoted.rowcount != 1:
+            raise HTTPException(409,"SMS submission could not be queued safely")
+        await db.execute(text("""
+          UPDATE api_idempotency
+          SET status='COMPLETED',response_json=CAST(:response AS jsonb)
+          WHERE tenant_id=:tenant AND idempotency_key=:key
+        """),{"response":json.dumps(response),"tenant":tenant,"key":idem})
+    return response
 
 @app.get("/v1/sms/{message_id}")
 async def get_sms(message_id:str,tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
