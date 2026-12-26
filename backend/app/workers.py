@@ -46,7 +46,7 @@ async def expire_stale_messages() -> int:
                         ELSE 'UNKNOWN'
                     END,
                     finalized_at = now()
-                    WHERE agg_status IN ('QUEUED', 'SENT', 'ENROUTE')
+                    WHERE agg_status IN ('QUEUED', 'SENT')
                       AND created_at < now() - INTERVAL '24 hours'
                     RETURNING id, tenant_id, agg_status
                 """)
