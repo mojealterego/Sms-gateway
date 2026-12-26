@@ -64,7 +64,7 @@ class BudgetGuard:
     if current+tonumber(ARGV[1])>tonumber(ARGV[2]) then return 0 end
     current=current+tonumber(ARGV[1]); redis.call('SET',KEYS[1],current,'EX',2678400); return current
     """
-    def __init__(self,redis:Redis|None):
+    def __init__(self,redis:Any|None):
         self.redis=redis
 
     async def reserve(self,tenant:str,parts:int)->None:
