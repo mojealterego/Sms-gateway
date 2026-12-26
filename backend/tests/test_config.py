@@ -33,3 +33,29 @@ def test_secret_settings_are_masked_and_reveal_explicitly():
 def test_invalid_tenant_id_is_rejected():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, default_tenant_id="not-a-uuid")
+
+
+def test_rabbitmq_url_accepts_amqp_and_amqps():
+    from app.config import Settings
+
+    base = {
+        "database_url": "postgresql+asyncpg://user:pass@db:5432/gateway",
+        "redis_url": "redis://redis:6379/0",
+    }
+    assert Settings(**base, rabbitmq_url="amqp://user:pass@rabbit:5672/").rabbitmq_url.startswith("amqp://")
+    assert Settings(**base, rabbitmq_url="amqps://user:pass@rabbit:5671/").rabbitmq_url.startswith("amqps://")
+
+
+def test_rabbitmq_url_rejects_invalid_scheme_and_missing_host():
+    import pytest
+    from pydantic import ValidationError
+    from app.config import Settings
+
+    base = {
+        "database_url": "postgresql+asyncpg://user:pass@db:5432/gateway",
+        "redis_url": "redis://redis:6379/0",
+    }
+    with pytest.raises(ValidationError):
+        Settings(**base, rabbitmq_url="http://rabbit:5672/")
+    with pytest.raises(ValidationError):
+        Settings(**base, rabbitmq_url="amqp:///")
