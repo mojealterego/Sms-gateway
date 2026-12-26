@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS number_pool (
     dlr_health_pct NUMERIC(5,2) NOT NULL DEFAULT 100.00
         CHECK (dlr_health_pct BETWEEN 0 AND 100),
     daily_sms_cap INT NOT NULL DEFAULT 2000 CHECK (daily_sms_cap > 0),
+    daily_sms_sent INT NOT NULL DEFAULT 0 CHECK (daily_sms_sent >= 0),
+    last_reset_date DATE NOT NULL DEFAULT CURRENT_DATE,
     last_assigned_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -229,6 +231,11 @@ CREATE INDEX IF NOT EXISTS ix_webhook_pending
 -- migration runner; review existing data before adding new constraints.
 ALTER TABLE number_pool
     ADD COLUMN IF NOT EXISTS verification_reference VARCHAR(128);
+ALTER TABLE number_pool
+    ADD COLUMN IF NOT EXISTS daily_sms_sent INT NOT NULL DEFAULT 0
+        CHECK (daily_sms_sent >= 0);
+ALTER TABLE number_pool
+    ADD COLUMN IF NOT EXISTS last_reset_date DATE NOT NULL DEFAULT CURRENT_DATE;
 ALTER TABLE sms_parts_dlr
     ADD COLUMN IF NOT EXISTS jasmin_msg_id VARCHAR(128);
 ALTER TABLE sms_parts_dlr
