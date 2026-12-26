@@ -10,6 +10,8 @@ FINAL_DLR_STATES = frozenset({"DELIVRD", "UNDELIV", "EXPIRED", "REJECTD"})
 def resolve_dlr_transition(previous: str, incoming: str) -> str:
     """Do not regress a final part status because of a delayed interim receipt."""
     if previous in FINAL_DLR_STATES:
+        if previous == "EXPIRED" and incoming in {"DELIVRD", "UNDELIV", "REJECTD"}:
+            return incoming
         return previous
     return incoming
 
