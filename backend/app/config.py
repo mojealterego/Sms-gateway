@@ -12,6 +12,15 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def reveal_secret(value: SecretStr | str) -> str:
+    """Odczytuje sekret bezpiecznie, zachowując kompatybilność testowych override'ów."""
+    if isinstance(value, SecretStr):
+        return value.get_secret_value()
+    if isinstance(value, str):
+        return value
+    raise TypeError("Secret setting must be SecretStr or str")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -151,13 +160,13 @@ class Settings(BaseSettings):
         }
         weak_markers = ("local-dev-", "change-before-production", "change-me", "changeme")
         for name, secret in required_secrets.items():
-            value = secret.get_secret_value()
+            value = reveal_secret(secret)
             if len(value) < 32 or any(marker in value.lower() for marker in weak_markers):
                 raise ValueError(f"{name} must be a unique production secret of at least 32 characters")
 
-        if self.jasmin_mode == "http" and len(self.jasmin_password.get_secret_value()) < 16:
+        if self.jasmin_mode == "http" and len(reveal_secret(self.jasmin_password)) < 16:
             raise ValueError("JASMIN_PASSWORD must contain at least 16 characters in HTTP mode")
-        if self.freeswitch_mode == "esl" and len(self.freeswitch_password.get_secret_value()) < 16:
+        if self.freeswitch_mode == "esl" and len(reveal_secret(self.freeswitch_password)) < 16:
             raise ValueError("FREESWITCH_PASSWORD must contain at least 16 characters in ESL mode")
 
         for name, url in {
