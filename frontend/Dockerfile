@@ -1,8 +1,7 @@
-# syntax=docker/dockerfile:1.7
-
 # Shared Node toolchain for both local development and production builds.
 FROM node:26-alpine AS frontend-dependencies
 WORKDIR /app
+ENV NODE_ENV=development
 
 COPY package.json ./
 RUN npm install --no-audit --no-fund
