@@ -45,7 +45,11 @@ async def expire_stale_messages() -> int:
                     WHERE m.id = o.message_id
                       AND o.status IN ('PENDING', 'PUBLISHED')
                       AND m.created_at < now() - INTERVAL '24 hours'
-                    RETURNING o.message_id, o.tenant_id, o.webhook_url
+                    RETURNING o.message_id, o.tenant_id, o.webhook_url,
+                              CASE
+                                  WHEN m.created_at < now() - INTERVAL '72 hours' THEN 'EXPIRED'
+                                  ELSE 'UNKNOWN'
+                              END AS agg_status
                 """)
             )
             for row in expired_jobs.mappings().all():
@@ -66,7 +70,7 @@ async def expire_stale_messages() -> int:
                             "payload": json.dumps(
                                 {
                                     "message_id": str(row["message_id"]),
-                                    "agg_status": "UNKNOWN",
+                                    "agg_status": row["agg_status"],
                                     "error_code": "SMS_QUEUE_EXPIRED",
                                 }
                             ),
