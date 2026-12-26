@@ -415,14 +415,12 @@ async def rotate_sender(
     quarantine: bool,
 ) -> dict[str, Any]:
     """Backward-compatible single-recipient rotation adapter."""
-    await _lock_pool_exclusive(session, tenant)
     old_result = await session.execute(
         text("""
             SELECT number_id
             FROM sticky_sender_routes
             WHERE tenant_id = CAST(:tenant AS uuid)
               AND recipient_e164 = :recipient
-            FOR UPDATE
         """),
         {"tenant": tenant, "recipient": recipient},
     )
