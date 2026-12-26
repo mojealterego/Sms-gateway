@@ -20,7 +20,7 @@ from .jasmin_client import JasminClient,JasminError
 from .number_pool import rotate_sender,select_sender
 from .schemas import ConsentCreate,JasminDlr,JasminMo,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest
 from .security import SecurityError,check_geo_fencing,enforce_sms_rate_limits,validate_webhook_url,verify_api_key,verify_callback_signature
-from .sms_utils import calculate_segments,normalize_smsc_id
+from .sms_utils import calculate_segments,is_opt_out_message,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop
 from .ws_manager import ws_manager
 
@@ -82,6 +82,10 @@ async def send_sms(payload:SendSmsRequest,request:Request,tenant:str=Depends(req
         raise HTTPException(400,"Valid Idempotency-Key is required")
     if payload.pool_strategy==PoolStrategy.pinned_number_id and not payload.pinned_number_id:
         raise HTTPException(422,"pinned_number_id is required")
+    try:
+        validate_polish_sms_content(payload.body)
+    except HTTPException:
+        raise
     if payload.webhook_url:
         try:
             validate_webhook_url(payload.webhook_url)
@@ -299,7 +303,7 @@ async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=N
               VALUES(:id,:tenant,:thread,'MO',:number,:sender,:body,'UCS2',1,'RECEIVED')
             """),{"id":message_id,"tenant":tenant,"thread":thread,"number":number["id"],
                   "sender":payload.from_,"body":payload.content})
-            if payload.content.strip().upper() in {"STOP","STOP ALL","UNSUBSCRIBE"}:
+            if is_opt_out_message(payload.content):
                 await db.execute(text("""
                   INSERT INTO opt_outs(tenant_id,recipient_e164,source) VALUES(:tenant,:sender,'SMS_STOP')
                   ON CONFLICT DO NOTHING
