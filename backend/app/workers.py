@@ -158,28 +158,30 @@ async def dlr_health_sweeper_once() -> dict[str, int]:
                 await session.execute(
                     text("""
                         UPDATE number_pool
-                        SET dlr_health_pct = :pct,
-                            status = CASE
-                                WHEN :quarantine THEN 'QUARANTINE'
-                                ELSE status
-                            END
+                        SET dlr_health_pct = :pct
                         WHERE id = :number_id
                     """),
-                    {
-                        "pct": pct,
-                        "quarantine": should_quarantine,
-                        "number_id": row["number_id"],
-                    },
+                    {"pct": pct, "number_id": row["number_id"]},
                 )
                 if should_quarantine:
-                    quarantined_events.append(
-                        {
-                            "tenant_id": str(row["tenant_id"]),
-                            "number_id": str(row["number_id"]),
-                            "e164": row["e164_number"],
-                            "dlr_health_pct": pct,
-                        }
+                    quarantined = await session.execute(
+                        text("""
+                            UPDATE number_pool
+                            SET status = 'QUARANTINE'
+                            WHERE id = :number_id AND status = 'ACTIVE'
+                            RETURNING id
+                        """),
+                        {"number_id": row["number_id"]},
                     )
+                    if quarantined.scalar_one_or_none() is not None:
+                        quarantined_events.append(
+                            {
+                                "tenant_id": str(row["tenant_id"]),
+                                "number_id": str(row["number_id"]),
+                                "e164": row["e164_number"],
+                                "dlr_health_pct": pct,
+                            }
+                        )
 
     for event in status_events:
         tenant_id = event.pop("tenant_id")
