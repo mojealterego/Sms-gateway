@@ -8,7 +8,7 @@ from fastapi.responses import PlainTextResponse
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime,timezone,timedelta
-from fastapi import Depends,FastAPI,Header,HTTPException,Request,WebSocket,WebSocketDisconnect
+from fastapi import Depends,FastAPI,Header,HTTPException,Request,WebSocket,WebSocketDisconnect,Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
 from sqlalchemy import text
@@ -340,38 +340,45 @@ async def get_sms(message_id:str,tenant:str=Depends(require_api_key),db:AsyncSes
 
 
 @app.get("/v1/threads")
-async def list_threads(tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
+async def list_threads(
+    limit:int=Query(default=100,ge=1,le=500),
+    offset:int=Query(default=0,ge=0),
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
     result=await db.execute(text("""
-      SELECT DISTINCT ON (m.remote_e164)
-             m.remote_e164,m.thread_id,m.id AS last_message_id,
-             m.body AS last_body,m.direction AS last_direction,
-             m.agg_status AS last_status,m.created_at AS last_at,
-             np.e164_number AS sticky_number,np.id AS sticky_number_id
-      FROM sms_messages m
-      LEFT JOIN sticky_sender_routes ssr
-        ON ssr.tenant_id=m.tenant_id
-       AND ssr.recipient_e164=m.remote_e164
-      LEFT JOIN number_pool np
-        ON np.id=COALESCE(ssr.number_id,m.number_id)
-       AND np.tenant_id=m.tenant_id
-      WHERE m.tenant_id=CAST(:tenant AS uuid)
-      ORDER BY m.remote_e164,m.created_at DESC,m.id DESC
-    """),{"tenant":tenant})
-    rows=[dict(row) for row in result.mappings().all()]
-    rows.sort(key=lambda row:row["last_at"],reverse=True)
-    return rows
+      SELECT *
+      FROM (
+        SELECT DISTINCT ON (m.remote_e164)
+               m.remote_e164,m.thread_id,m.id AS last_message_id,
+               m.body AS last_body,m.direction AS last_direction,
+               m.agg_status AS last_status,m.created_at AS last_at,
+               np.e164_number AS sticky_number,np.id AS sticky_number_id
+        FROM sms_messages m
+        LEFT JOIN sticky_sender_routes ssr
+          ON ssr.tenant_id=m.tenant_id
+         AND ssr.recipient_e164=m.remote_e164
+        LEFT JOIN number_pool np
+          ON np.id=COALESCE(ssr.number_id,m.number_id)
+         AND np.tenant_id=m.tenant_id
+        WHERE m.tenant_id=CAST(:tenant AS uuid)
+        ORDER BY m.remote_e164,m.created_at DESC,m.id DESC
+      ) conversations
+      ORDER BY last_at DESC,remote_e164 ASC
+      LIMIT :limit OFFSET :offset
+    """),{"tenant":tenant,"limit":limit,"offset":offset})
+    return [dict(row) for row in result.mappings().all()]
 
 
 @app.get("/v1/threads/{remote_e164}/messages")
 async def get_thread_messages(
     remote_e164:str,
+    limit:int=Query(default=100,ge=1,le=500),
+    offset:int=Query(default=0,ge=0),
     tenant:str=Depends(require_api_key),
     db:AsyncSession=Depends(get_db),
 ):
-    try:
-        recipient=normalize_e164_pl(remote_e164)
-    except HTTPException:
-        raise
+    recipient=normalize_e164_pl(remote_e164)
     result=await db.execute(text("""
       SELECT m.id,m.thread_id,m.direction,m.remote_e164,
              np.e164_number AS pool_number,m.body,m.encoding,m.parts_count,
@@ -382,8 +389,15 @@ async def get_thread_messages(
       WHERE m.tenant_id=CAST(:tenant AS uuid)
         AND m.remote_e164=:recipient
       ORDER BY m.created_at ASC,m.id ASC
-    """),{"tenant":tenant,"recipient":recipient})
+      LIMIT :limit OFFSET :offset
+    """),{
+        "tenant":tenant,
+        "recipient":recipient,
+        "limit":limit,
+        "offset":offset,
+    })
     return [dict(row) for row in result.mappings().all()]
+
 
 
 @app.post("/v1/consents")
