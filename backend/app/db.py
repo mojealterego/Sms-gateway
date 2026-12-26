@@ -86,13 +86,10 @@ async def close_resources() -> None:
         await engine.dispose()
 
 
-def get_db() -> AsyncIterator[AsyncSession]:
+async def get_db() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency yielding one transaction-capable DB session."""
-    async def session_scope() -> AsyncIterator[AsyncSession]:
-        async with SessionLocal() as session:
-            yield session
-
-    return session_scope()
+    async with SessionLocal() as session:
+        yield session
 
 
 def get_redis() -> Redis:
