@@ -139,6 +139,7 @@ services:
       JASMIN_SOURCE_ADDR: ${JASMIN_SOURCE_ADDR:-PL-GW}
       JASMIN_DLR_URL: ${JASMIN_DLR_URL:-http://backend:8000/internal/jasmin/native-dlr}
       JASMIN_DLR_TOKEN: ${JASMIN_DLR_TOKEN:?Set a unique JASMIN_DLR_TOKEN in .env}
+      JASMIN_MO_TOKEN: ${JASMIN_MO_TOKEN:?Set a unique JASMIN_MO_TOKEN in .env}
       FREESWITCH_MODE: ${FREESWITCH_MODE:-simulator}
       FREESWITCH_HOST: ${FREESWITCH_HOST:-freeswitch}
       FREESWITCH_PORT: ${FREESWITCH_PORT:-8021}
