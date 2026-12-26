@@ -41,6 +41,36 @@ async def require_api_key(credentials:HTTPAuthorizationCredentials|None=Depends(
         raise HTTPException(401,"Invalid API credentials",headers={"WWW-Authenticate":"Bearer"})
     return settings.default_tenant_id
 
+async def enqueue_sms_webhook(
+    db: AsyncSession,
+    message_id: str,
+    event_type: str,
+    data: dict,
+) -> None:
+    """Append a customer webhook event in the same DB transaction as its state change."""
+    row = (await db.execute(
+        text("""
+            SELECT tenant_id, webhook_url
+            FROM sms_outbound_outbox
+            WHERE message_id = CAST(:message_id AS uuid)
+        """),
+        {"message_id": message_id},
+    )).mappings().first()
+    if not row or not row["webhook_url"]:
+        return
+    await db.execute(
+        text("""
+            INSERT INTO webhook_outbox(tenant_id, event_type, destination_url, payload)
+            VALUES(:tenant, :event_type, :url, CAST(:payload AS jsonb))
+        """),
+        {
+            "tenant": str(row["tenant_id"]),
+            "event_type": event_type,
+            "url": row["webhook_url"],
+            "payload": json.dumps(data, ensure_ascii=False),
+        },
+    )
+
 @asynccontextmanager
 async def lifespan(_:FastAPI):
     global worker_tasks
