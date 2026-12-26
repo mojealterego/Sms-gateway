@@ -34,6 +34,7 @@ require_env SMPP_PRIMARY_PASS
 : "${SMPP_BACKUP_SSL:=no}"
 : "${SMPP_BACKUP_TPS:=5}"
 : "${JASMIN_MO_CALLBACK_URL:=}"
+: "${JASMIN_MO_TOKEN:=}"
 : "${JASMIN_MO_HTTP_METHOD:=POST}"
 : "${JASMIN_GROUP_ID:=app_group}"
 : "${JASMIN_FILTER_ID:=gateway_all}"
@@ -47,7 +48,7 @@ export SMPP_PRIMARY_CID SMPP_PRIMARY_HOST SMPP_PRIMARY_PORT
 export SMPP_PRIMARY_USER SMPP_PRIMARY_PASS SMPP_PRIMARY_SSL SMPP_PRIMARY_TPS
 export SMPP_BACKUP_CID SMPP_BACKUP_HOST SMPP_BACKUP_PORT
 export SMPP_BACKUP_USER SMPP_BACKUP_PASS SMPP_BACKUP_SSL SMPP_BACKUP_TPS
-export JASMIN_MO_CALLBACK_URL JASMIN_MO_HTTP_METHOD JASMIN_GROUP_ID
+export JASMIN_MO_CALLBACK_URL JASMIN_MO_TOKEN JASMIN_MO_HTTP_METHOD JASMIN_GROUP_ID
 export JASMIN_FILTER_ID JASMIN_MO_CONNECTOR_ID JASMIN_MO_ROUTE_ORDER
 export JASMIN_FAILOVER_ROUTE_ORDER
 
@@ -58,6 +59,7 @@ import select
 import socket
 import sys
 import time
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 def env(name, default=""):
     return os.environ.get(name, default)
@@ -313,8 +315,22 @@ def main():
 
         callback = env("JASMIN_MO_CALLBACK_URL").strip()
         if callback:
-            if not callback.startswith(("https://", "http://backend:")):
-                raise RuntimeError("JASMIN_MO_CALLBACK_URL must use HTTPS or the private backend service")
+            token = required("JASMIN_MO_TOKEN")
+            if len(token) < 32:
+                raise RuntimeError("JASMIN_MO_TOKEN must contain at least 32 characters")
+            parts = urlsplit(callback)
+            private_backend = (
+                parts.scheme == "http"
+                and parts.hostname == "backend"
+                and parts.port == 8000
+            )
+            if not (parts.scheme == "https" or private_backend) or not parts.hostname or parts.username or parts.password or parts.fragment:
+                raise RuntimeError("JASMIN_MO_CALLBACK_URL must use HTTPS or http://backend:8000 without credentials/fragments")
+            query = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=False)
+            if any(key == "token" for key, _ in query):
+                raise RuntimeError("Do not include token in JASMIN_MO_CALLBACK_URL; bootstrap adds it securely")
+            query.append(("token", token))
+            callback = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
             method = env("JASMIN_MO_HTTP_METHOD", "POST").upper()
             if method not in ("GET", "POST"):
                 raise RuntimeError("JASMIN_MO_HTTP_METHOD must be GET or POST")
@@ -322,7 +338,7 @@ def main():
             safe_id("MO connector id", connector_id)
             ensure_mo_connector(cli, connector_id, callback, method)
             ensure_mo_route(cli, env("JASMIN_MO_ROUTE_ORDER", "0"), connector_id)
-            print("MO route configured; callback payload compatibility must be verified separately.")
+            print("Authenticated native MO route configured; callback URL token is not printed.")
         else:
             print("MO route skipped: JASMIN_MO_CALLBACK_URL is not configured.")
 
