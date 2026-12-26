@@ -1092,6 +1092,11 @@ export default function App() {
                   {loadState === "Loading" ? "Wysyłanie…" : "Wyślij SMS"}
                 </button>
               </div>
+              {smsExceedsSegmentLimit && (
+                <small role="alert" style={{ color: "var(--danger)" }}>
+                  Wiadomość przekracza limit bezpieczeństwa bramki ({MAX_SMS_PARTS} segmentów). Skróć treść lub włącz transliterację.
+                </small>
+              )}
             </form>
           </section>
         </section>
