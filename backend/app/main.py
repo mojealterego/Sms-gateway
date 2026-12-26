@@ -22,6 +22,7 @@ from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
 from .jasmin_client import JasminClient,JasminError
 from .jasmin_dlr import JasminDlrError,parse_native_dlr
 from .jasmin_mo import JasminMoError,parse_native_mo
+from .logging_security import QuerySecretRedactionFilter
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
 from .schemas import (ConsentCreate,ConsentWithdrawalRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
@@ -32,6 +33,7 @@ from .sms_queue import queue_broker, publish_pending_sms_jobs, run_sms_outbound_
 from .ws_manager import ws_manager
 
 logging.basicConfig(level=getattr(logging,settings.log_level.upper(),logging.INFO))
+logging.getLogger("uvicorn.access").addFilter(QuerySecretRedactionFilter())
 logger=logging.getLogger("gateway")
 bearer=HTTPBearer(auto_error=False)
 jasmin=JasminClient()
