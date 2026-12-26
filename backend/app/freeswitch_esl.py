@@ -196,7 +196,7 @@ class FreeSwitchESL:
             "sip_cid_type=pid,"
             "absolute_codec_string=PCMA,PCMU,"
             "hangup_after_bridge=true,"
-            "export_vars=" + exported_vars
+            "export_vars=\'" + exported_vars + "\'"
         )
         target = (
             "user/" + agent_ext + "@" + settings.sip_domain
