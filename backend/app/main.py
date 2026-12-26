@@ -369,15 +369,18 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
     incoming_status=jasmin.canonical_status(payload.message_status)
     async with SessionLocal() as db:
         async with db.begin():
-            previous=(await db.execute(text("""
-              SELECT message_id,dlr_state
+            matches=(await db.execute(text("""
+              SELECT message_id,carrier_id,dlr_state
               FROM sms_parts_dlr
               WHERE smsc_msg_id=:id
               FOR UPDATE
-            """),{"id":smsc_id})).mappings().first()
-            if not previous:
+            """),{"id":smsc_id})).mappings().all()
+            if not matches:
                 return {"ack":"unknown_message"}
+            if len(matches) != 1:
+                raise HTTPException(409,"Ambiguous SMSC DLR correlation; manual reconciliation required")
 
+            previous=matches[0]
             previous_status=previous["dlr_state"]
             effective_status=resolve_dlr_transition(previous_status,incoming_status)
             await db.execute(text("""
@@ -389,8 +392,16 @@ async def jasmin_dlr(request:Request,x_jasmin_signature:str|None=Header(default=
                     THEN COALESCE(done_at,now())
                     ELSE done_at
                   END
-              WHERE smsc_msg_id=:id
-            """),{"status":effective_status,"error":payload.err,"id":smsc_id})
+              WHERE carrier_id=:carrier_id
+                AND smsc_msg_id=:id
+                AND message_id=:message_id
+            """),{
+                "status":effective_status,
+                "error":payload.err,
+                "carrier_id":previous["carrier_id"],
+                "id":smsc_id,
+                "message_id":previous["message_id"],
+            })
 
             message_id=str(previous["message_id"])
             state=await refresh_sms_aggregate(db,message_id)
@@ -444,17 +455,45 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
     aggregate_status = None
     async with SessionLocal() as db:
         async with db.begin():
-            previous = (await db.execute(text("""
-              SELECT message_id, dlr_state
+            matches = (await db.execute(text("""
+              SELECT message_id, carrier_id, dlr_state
               FROM sms_parts_dlr
               WHERE jasmin_msg_id=:jasmin_id
               FOR UPDATE
-            """), {"jasmin_id": jasmin_id})).mappings().first()
+            """), {"jasmin_id": jasmin_id})).mappings().all()
 
-            if previous:
+            if len(matches) > 1:
+                raise HTTPException(
+                    409,
+                    "Ambiguous Jasmin DLR correlation; manual reconciliation required",
+                )
+
+            if len(matches) == 1:
+                previous = matches[0]
                 previous_status = previous["dlr_state"]
                 effective_status = resolve_dlr_transition(previous_status, incoming_status)
                 message_id = str(previous["message_id"])
+                carrier_id = previous["carrier_id"]
+
+                if smsc_id:
+                    collision = (await db.execute(text("""
+                      SELECT 1
+                      FROM sms_parts_dlr
+                      WHERE carrier_id=:carrier_id
+                        AND smsc_msg_id=:smsc_id
+                        AND message_id<>CAST(:message_id AS uuid)
+                      FOR UPDATE
+                    """), {
+                        "carrier_id": carrier_id,
+                        "smsc_id": smsc_id,
+                        "message_id": message_id,
+                    })).scalar_one_or_none()
+                    if collision is not None:
+                        raise HTTPException(
+                            409,
+                            "SMSC message identifier is already assigned to another message",
+                        )
+
                 await db.execute(text("""
                   UPDATE sms_parts_dlr
                   SET dlr_state=:status,
@@ -467,6 +506,8 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
                         ELSE done_at
                       END
                   WHERE jasmin_msg_id=:jasmin_id
+                    AND carrier_id=:carrier_id
+                    AND message_id=CAST(:message_id AS uuid)
                 """), {
                     "status": effective_status,
                     "smsc_id": smsc_id,
@@ -480,6 +521,8 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
                         "err": payload.error,
                     }, separators=(",", ":"), sort_keys=True),
                     "jasmin_id": jasmin_id,
+                    "carrier_id": carrier_id,
+                    "message_id": message_id,
                 })
 
                 state = await refresh_sms_aggregate(db, message_id)
@@ -511,6 +554,7 @@ async def jasmin_native_dlr(request: Request, token: str | None = None):
         },
     )
     return "ACK/Jasmin"
+
 
 @app.post("/internal/jasmin/mo")
 async def jasmin_mo(request:Request,x_jasmin_signature:str|None=Header(default=None)):
