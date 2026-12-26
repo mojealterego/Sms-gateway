@@ -169,8 +169,8 @@ async def dlr_health_sweeper_once() -> dict[str, int]:
                     {
                         "tenant_id": tenant_id,
                         "message_id": message_id,
+                        "status": "EXPIRED",
                         "agg_status": row["agg_status"],
-                        "dlr_status": "EXPIRED",
                     }
                 )
                 await session.execute(
@@ -248,7 +248,7 @@ async def dlr_health_sweeper_once() -> dict[str, int]:
 
     for event in status_events:
         tenant_id = event.pop("tenant_id")
-        await ws_manager.publish(tenant_id, {"type": "sms.status", **event})
+        await ws_manager.publish(tenant_id, {"type": "sms.dlr", **event})
     for event in quarantined_events:
         tenant_id = event.pop("tenant_id")
         await ws_manager.publish(
