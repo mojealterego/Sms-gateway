@@ -486,7 +486,7 @@ async def reconcile_stale_sms_jobs() -> int:
                         updated_at = now()
                     WHERE status = 'BLOCKED'
                       AND created_at < now() - INTERVAL '5 minutes'
-                    RETURNING message_id, tenant_id, webhook_url, last_error_code
+                    RETURNING message_id, tenant_id, idempotency_key, webhook_url, last_error_code
                 """)
             )
             rows = blocked.mappings().all()
@@ -499,7 +499,7 @@ async def reconcile_stale_sms_jobs() -> int:
                         updated_at = now()
                     WHERE status = 'PROCESSING'
                       AND processing_started_at < now() - INTERVAL '10 minutes'
-                    RETURNING message_id, tenant_id, webhook_url
+                    RETURNING message_id, tenant_id, idempotency_key, webhook_url, last_error_code
                 """)
             )
             rows.extend(processing.mappings().all())
