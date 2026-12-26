@@ -121,6 +121,8 @@ export default function App() {
   const mountedRef = useRef(false);
   const selectedRemoteRef = useRef(selectedRemote);
   const [phoneState, setPhoneState] = useState<PhoneState>("OFFLINE");
+  const [voiceMode, setVoiceMode] = useState<"SIMULATOR" | "ESL" | null>(null);
+  const [voiceAgentId, setVoiceAgentId] = useState("agent1001");
   const [callTarget, setCallTarget] = useState("");
   const [selectedClipId, setSelectedClipId] = useState("");
   const [allowedClips, setAllowedClips] = useState<WebRtcClip[]>([]);
@@ -581,10 +583,26 @@ export default function App() {
           ? current
           : token.allowed_clips[0]?.id ?? "",
       );
+      setVoiceAgentId(token.authorization_username);
 
       const oldPhone = phoneRef.current;
       if (oldPhone) {
         await oldPhone.disconnect().catch(() => undefined);
+        phoneRef.current = null;
+      }
+
+      if (token.mode === "simulator") {
+        setVoiceMode("SIMULATOR");
+        setPhoneState("OFFLINE");
+        setPhoneActionState("Success");
+        setNotice(
+          "Tryb symulatora aktywny. Click-to-Call utworzy symulowany CDR; nie jest wykonywane prawdziwe połączenie SIP ani terminacja operatorska.",
+        );
+        return;
+      }
+
+      if (token.mode !== "esl") {
+        throw new Error("Backend zwrócił nieobsługiwany tryb Voice: " + token.mode);
       }
 
       const phone = new WebRtcPhone(
@@ -620,6 +638,7 @@ export default function App() {
 
       phoneRef.current = phone;
       await phone.connect(token);
+      setVoiceMode("ESL");
       setPhoneActionState("Success");
       setNotice(
         token.allowed_clips.length > 0
@@ -633,6 +652,7 @@ export default function App() {
         await currentPhone.disconnect().catch(() => undefined);
       }
       setPhoneState("OFFLINE");
+      setVoiceMode(null);
       setAllowedClips([]);
       setSelectedClipId("");
       setPhoneActionState("Error");
@@ -642,21 +662,38 @@ export default function App() {
 
   async function handleCall(): Promise<void> {
     const phone = phoneRef.current;
-    if (!phone || phoneState !== "REGISTERED") {
-      setNotice("Najpierw zarejestruj softphone przez SIP WebSocket.");
-      return;
-    }
     if (!selectedClip) {
       setNotice("Brak aktywnego, zweryfikowanego numeru CLI zwróconego przez backend.");
       return;
     }
 
+    if (voiceMode === "ESL" && (!phone || phoneState !== "REGISTERED")) {
+      setNotice("Softphone SIP musi być zarejestrowany przed wykonaniem click-to-call.");
+      return;
+    }
+    if (voiceMode !== "ESL" && voiceMode !== "SIMULATOR") {
+      setNotice("Najpierw pobierz token Voice i wybierz tryb symulatora lub ESL.");
+      return;
+    }
+
     setPhoneActionState("Loading");
     try {
-      const result = await phone.call(callTarget, selectedClip.e164_number);
+      const result = voiceMode === "SIMULATOR"
+        ? await api.originateCall(
+            selectedClip.id,
+            callTarget,
+            false,
+            { agentExt: voiceAgentId },
+          )
+        : await phone!.call(callTarget, selectedClip.e164_number);
+
       setNotice(
-        "FreeSWITCH przyjął click-to-call " + result.from + " → " + result.to +
-        ". UUID: " + result.call_uuid + ". Oczekiwanie na INVITE agenta.",
+        (voiceMode === "SIMULATOR" ? "SYMULACJA: " : "FreeSWITCH: ") +
+        result.from + " → " + result.to +
+        ". UUID: " + result.call_uuid +
+        (voiceMode === "SIMULATOR"
+          ? ". Nie wykonano rzeczywistego połączenia."
+          : ". Oczekiwanie na INVITE agenta."),
       );
       setPhoneActionState("Success");
       await loadAll(true);
@@ -703,8 +740,17 @@ export default function App() {
 
   async function handleUnregister(): Promise<void> {
     const phone = phoneRef.current;
+    if (voiceMode === "SIMULATOR" && !phone) {
+      setVoiceMode(null);
+      setAllowedClips([]);
+      setSelectedClipId("");
+      setPhoneState("OFFLINE");
+      setNotice("Tryb symulatora wyłączony.");
+      return;
+    }
     if (!phone) {
       setPhoneState("OFFLINE");
+      setVoiceMode(null);
       return;
     }
 
@@ -722,6 +768,7 @@ export default function App() {
       await phone.disconnect();
       phoneRef.current = null;
       setPhoneState("OFFLINE");
+      setVoiceMode(null);
       setIncomingCaller("");
       setIsMuted(false);
       setAllowedClips([]);
@@ -760,7 +807,10 @@ export default function App() {
   }
 
   const canSendSms = apiKey.length > 0 && loadState !== "Loading";
-  const canCall = phoneState === "REGISTERED" && selectedClip !== null && callTarget.trim().length > 0;
+  const canCall =
+    selectedClip !== null &&
+    callTarget.trim().length > 0 &&
+    (voiceMode === "SIMULATOR" || (voiceMode === "ESL" && phoneState === "REGISTERED"));
   const hasPendingCall = phoneState === "CALLING";
   const isPhoneBusy = phoneState === "CALLING" || phoneState === "RINGING" || phoneState === "IN_CALL";
 
@@ -1102,14 +1152,18 @@ export default function App() {
           <div className="card">
             <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
               <h3 style={{ marginTop: 0 }}>WebRTC Softphone (SIP.js)</h3>
-              <span className={"badge badge-" + (phoneState === "IN_CALL" ? "ACTIVE" : phoneState === "OFFLINE" ? "DISABLED" : "ENROUTE")}>
-                {phoneState}
+              <span className={"badge badge-" + (voiceMode === "SIMULATOR" ? "ENROUTE" : phoneState === "IN_CALL" ? "ACTIVE" : phoneState === "OFFLINE" ? "DISABLED" : "ENROUTE")}>
+                {voiceMode === "SIMULATOR" ? "SIMULATOR" : phoneState}
               </span>
             </div>
             <div className="row" style={{ marginBottom: 10, flexWrap: "wrap" }}>
-              {phoneState === "OFFLINE" ? (
+              {voiceMode === "SIMULATOR" ? (
+                <button type="button" className="danger" onClick={() => void handleUnregister()}>
+                  Wyłącz symulator
+                </button>
+              ) : phoneState === "OFFLINE" ? (
                 <button type="button" className="primary" onClick={() => void handleRegisterSoftphone()} disabled={!apiKey || phoneActionState === "Loading"}>
-                  {phoneActionState === "Loading" ? "Łączenie…" : "Zarejestruj softphone"}
+                  {phoneActionState === "Loading" ? "Łączenie…" : "Pobierz token / zarejestruj Voice"}
                 </button>
               ) : (
                 <button type="button" className="danger" onClick={() => void handleUnregister()}>
@@ -1186,6 +1240,9 @@ export default function App() {
               </p>
             )}
             <p className="meta">
+              {voiceMode === "SIMULATOR"
+                ? "Symulator tworzy CDR bez rzeczywistego sygnalizowania SIP lub terminacji MNO. "
+                : "Tryb ESL wymaga rejestracji agenta SIP przez WSS. "}
               Nagrywanie rozmów jest wyłączone. Połączenia wychodzące są inicjowane przez backend; przeglądarka nie ustawia samodzielnie CLI.
             </p>
           </div>
