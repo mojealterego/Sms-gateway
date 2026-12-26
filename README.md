@@ -89,7 +89,16 @@ Endpoint `POST /v1/voice/calls` sprawdza w bazie tenant, aktywność numeru, `ve
 Routing przychodzących DID do użytkowników nie jest jeszcze aktywny: nie ma tenantowego mapowania DID → agent/konto SIP, dlatego dialplan odrzuca nierozpoznane połączenia zamiast kierować je do stałego `agent1001`. Nagrywanie rozmów jest wyłączone do czasu wdrożenia weryfikacji zgody `VOICE_RECORDING`, komunikatu dla uczestników, kontroli dostępu i retencji. Konfiguracja dialplanu nie zastępuje walidacji numeru w backendzie ani zabezpieczenia profilu SIP/ACL.
 
 
-### Click-to-call przez FreeSWITCH ESL
+#
+## WebSocket — zdarzenia tenant-scoped
+
+Endpoint `/v1/ws` utrzymuje połączenie dla uwierzytelnionego tenanta. Serwer publikuje zdarzenia o istniejącym kontrakcie `{"type": "...", ...}`, m.in. `sms.status`, `sms.dlr` i `sms.received`. Manager udostępnia też pomocnicze `broadcast(tenant_id, event_type, data)`, które emituje kopertę `{"event": "...", "data": {...}}`; nie zmienia to formatu używanego przez istniejące publikacje SMS.
+
+Wysyłanie do klientów jest równoległe między gniazdami, ale serializowane osobno dla każdego połączenia. Limit czasu wysyłania wynosi 5 sekund. Klient, który nie odpowiada lub zgłasza błąd transportu, jest usuwany z rejestru; awaria jednego klienta nie blokuje pozostałych. Blokada rejestru nie jest utrzymywana podczas operacji sieciowych.
+
+Token WebSocket jest obecnie przekazywany przez parametr zapytania `token`. Reverse proxy i serwer dostępowy muszą redagować ten parametr z logów URL. Docelowo należy zastąpić długowieczny API key krótkotrwałym tokenem WebSocket o ograniczonym zakresie i tenant ID.
+
+## Click-to-call przez FreeSWITCH ESL
 
 Endpoint `POST /v1/voice/calls` wykonuje połączenie w modelu click-to-call: najpierw wybiera lokalnego agenta `user/{agent_ext}@{SIP_DOMAIN}`, a następnie łączy jego kanał z numerem odbiorcy przez trunk przypisany do zweryfikowanego numeru CLI w `number_pool.sip_trunk_id`. Klient API nie może sam wskazać trunku. `SIP_ALLOWED_AGENT_EXTENSIONS` ogranicza rozszerzenia, a `SIP_ALLOWED_TRUNKS` ogranicza trunk IDs. Obie listy przyjmują identyfikatory rozdzielone przecinkami.
 
