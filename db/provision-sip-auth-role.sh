@@ -20,6 +20,7 @@ psql \
   --set=ON_ERROR_STOP=1 \
   --set=auth_user="$SIP_AUTH_DB_USER" \
   --set=auth_password="$SIP_AUTH_DB_PASSWORD" \
+  --set=auth_db="$POSTGRES_DB" \
   --username "$POSTGRES_USER" \
   --dbname "$POSTGRES_DB" <<'SQL'
 SELECT format(
@@ -39,7 +40,7 @@ SELECT format(
 )
 \gexec
 
-GRANT CONNECT ON DATABASE :"POSTGRES_DB" TO :"auth_user";
+GRANT CONNECT ON DATABASE :"auth_db" TO :"auth_user";
 GRANT USAGE ON SCHEMA public TO :"auth_user";
 GRANT SELECT ON sip_subscriber_active TO :"auth_user";
 SQL
