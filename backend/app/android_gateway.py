@@ -246,7 +246,7 @@ class AndroidGatewayProvider:
             "withDeliveryReport": True,
         }
         if self.credentials.api_mode == "PRIVATE" and self.credentials.provider_device_id:
-            payload["device_id"] = self.credentials.provider_device_id
+            payload["deviceId"] = self.credentials.provider_device_id
 
         path = self._path("message", "messages")
         response = await self._request("POST", path, json_body=payload)
