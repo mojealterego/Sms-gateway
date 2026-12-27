@@ -76,6 +76,7 @@ async def _seed_android_gateway(sessions, monkeypatch):
     device_id = str(uuid.uuid4())
     sim_id = str(uuid.uuid4())
     number_id = str(uuid.uuid4())
+    msisdn = "+48" + str(100_000_000 + uuid.uuid4().int % 900_000_000)
     async with sessions() as db:
         async with db.begin():
             await db.execute(
@@ -109,25 +110,32 @@ async def _seed_android_gateway(sessions, monkeypatch):
                     phone_number,carrier_name,status,sms_cost_micropln
                 ) VALUES(
                     CAST(:id AS uuid),CAST(:tenant AS uuid),CAST(:device AS uuid),
-                    1,0,'+48500100200','E2E carrier','ACTIVE',150000
+                    1,0,:msisdn,'E2E carrier','ACTIVE',150000
                 )
-            """), {"id": sim_id, "tenant": tenant_id, "device": device_id})
+            """), {
+                "id": sim_id, "tenant": tenant_id,
+                "device": device_id, "msisdn": msisdn,
+            })
             await db.execute(text("""
                 INSERT INTO number_pool(
                     id,tenant_id,e164_number,carrier_id,capabilities,status,
                     verified_at,sms_transport,gateway_sim_id
                 ) VALUES(
-                    CAST(:id AS uuid),CAST(:tenant AS uuid),'+48500100200',
+                    CAST(:id AS uuid),CAST(:tenant AS uuid),:msisdn,
                     'android-sim',
                     '{"sms_mo":true,"sms_mt":true,"voice_out":false,"voice_in":false}'::jsonb,
                     'ACTIVE',now(),'ANDROID',CAST(:sim AS uuid)
                 )
-            """), {"id": number_id, "tenant": tenant_id, "sim": sim_id})
+            """), {
+                "id": number_id, "tenant": tenant_id,
+                "sim": sim_id, "msisdn": msisdn,
+            })
     return {
         "tenant_id": tenant_id,
         "device_id": device_id,
         "sim_id": sim_id,
         "number_id": number_id,
+        "msisdn": msisdn,
     }
 
 
@@ -221,7 +229,7 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
         "sms:received",
         {
             "sender": "+48500999888",
-            "recipient": "+48500100200",
+            "recipient": seeded["msisdn"],
             "message": {"text": "Czy otrzymam potwierdzenie?"},
             "simNumber": 1,
         },
