@@ -30,7 +30,7 @@ async def pg(monkeypatch):
         pytest.fail("TEST_DATABASE_URL must use postgresql+asyncpg")
     database_name = database_url.rsplit("/", 1)[-1].split("?", 1)[0]
     if "test" not in database_name.lower():
-        pytest.fail("Refusing to run destructive integration cleanup outside a database containing 'test'")
+        pytest.fail("Refusing to run integration execution outside a database containing 'test'")
 
     engine = create_async_engine(database_url, pool_size=8, max_overflow=8)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -169,10 +169,10 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
     monkeypatch.setattr(sms_queue.ws_manager, "publish", _noop)
 
     async def fake_android_submit(job, *, message_id):
-    return SimpleNamespace(provider_message_id="provider-" + message_id)
+        return SimpleNamespace(provider_message_id="provider-" + message_id)
 
     monkeypatch.setattr(
-    sms_queue.sms_transport_router, "submit_android_sms", fake_android_submit
+        sms_queue.sms_transport_router, "submit_android_sms", fake_android_submit
     )
 
     mt_message_id = str(uuid.uuid4())
