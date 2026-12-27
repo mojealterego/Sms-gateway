@@ -214,7 +214,7 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
     # Exercise the authenticated webhook receiver, signature verification,
     # inbox claim/finalization, and the production MO event processor.
     receiver = AndroidWebhookReceiver()
-    await _deliver_signed_android_event(
+    mo_webhook = await _deliver_signed_android_event(
         receiver,
         seeded,
         main._process_android_gateway_event,
@@ -232,8 +232,11 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
             SELECT id,thread_id,direction,body,agg_status,gateway_event_id
             FROM sms_messages
             WHERE tenant_id=CAST(:tenant AS uuid) AND direction='MO'
-              AND gateway_event_id LIKE 'mo-%'
-        """), {"tenant": seeded["tenant_id"]})).mappings().one()
+              AND gateway_event_id=:event_id
+        """), {
+            "tenant": seeded["tenant_id"],
+            "event_id": mo_webhook["event_id"],
+        })).mappings().one()
     assert mo["direction"] == "MO"
     assert mo["body"] == "Czy otrzymam potwierdzenie?"
     assert mo["agg_status"] == "RECEIVED"
@@ -329,7 +332,10 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
             JOIN sms_parts_dlr p ON p.message_id=m.id
             JOIN sms_outbound_outbox o ON o.message_id=m.id
             WHERE m.id=CAST(:id AS uuid)
-        """), {"id": mt_message_id})).mappings().one()
+        """), {
+            "id": mt_message_id,
+            "device": seeded["device_id"],
+        })).mappings().one()
     assert final["agg_status"] == "DELIVRD"
     assert final["dlr_state"] == "DELIVRD"
     assert final["done_at"] is not None
