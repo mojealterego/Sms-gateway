@@ -50,9 +50,11 @@ def validate_android_gateway_base_url(
     base_url: str,
     *,
     allowed_cidrs: str | None = None,
+    allowed_private_hosts: str | None = None,
+    api_mode: str = "LOCAL",
     allow_loopback: bool | None = None,
 ) -> str:
-    """Reject DNS names and public targets; only an explicitly allowed IP is callable."""
+    """Validate device endpoints before any request; reject redirects and arbitrary destinations."""
     value = base_url.strip().rstrip("/")
     parsed = urlsplit(value)
     if (
@@ -64,36 +66,63 @@ def validate_android_gateway_base_url(
         or parsed.fragment
     ):
         raise ValueError("Android gateway URL must be an absolute HTTP(S) URL without credentials or query")
+    if api_mode not in {"LOCAL", "PRIVATE"}:
+        raise ValueError("Android gateway api_mode must be LOCAL or PRIVATE")
+    if parsed.port is not None and not 1 <= parsed.port <= 65535:
+        raise ValueError("Android gateway port is invalid")
 
     try:
         address = ipaddress.ip_address(parsed.hostname)
-    except ValueError as exc:
-        raise ValueError("Android gateway URL must use a literal IP address; DNS names are not accepted") from exc
-
-    if parsed.scheme != "https":
-        local_allowed = settings.app_env != "production" if allow_loopback is None else allow_loopback
-        if not (parsed.scheme == "http" and address.is_loopback and local_allowed):
-            raise ValueError("Android gateway HTTP is allowed only for loopback development; use HTTPS for LAN devices")
+    except ValueError:
+        address = None
 
     raw_cidrs = allowed_cidrs or settings.android_gateway_allowed_cidrs
-    networks = [ipaddress.ip_network(item.strip(), strict=False) for item in raw_cidrs.split(",") if item.strip()]
-    development_loopback = (
-        address.is_loopback
-        and settings.app_env != "production"
-        and (allow_loopback is None or allow_loopback)
-    )
-    if not development_loopback and not any(
-        address.version == network.version and address in network
-        for network in networks
-    ):
-        raise ValueError("Android gateway IP is outside ANDROID_GATEWAY_ALLOWED_CIDRS")
-    if address.is_unspecified or address.is_multicast or address.is_link_local:
-        raise ValueError("Android gateway IP is not a valid unicast LAN endpoint")
+    networks = [
+        ipaddress.ip_network(item.strip(), strict=False)
+        for item in raw_cidrs.split(",")
+        if item.strip()
+    ]
 
-    if parsed.port is not None and not 1 <= parsed.port <= 65535:
-        raise ValueError("Android gateway port is invalid")
+    if api_mode == "LOCAL":
+        if address is None:
+            raise ValueError("LOCAL Android gateway URLs must use a literal LAN IP address")
+        if parsed.scheme == "http":
+            development_loopback = (
+                address.is_loopback
+                and settings.app_env != "production"
+                and (allow_loopback is None or allow_loopback)
+            )
+            private_lan = address.is_private and not address.is_link_local
+            if not (development_loopback or private_lan):
+                raise ValueError("LOCAL HTTP is allowed only for a private LAN address or development loopback")
+        if address.is_unspecified or address.is_multicast or address.is_link_local or address.is_global:
+            raise ValueError("LOCAL Android gateway IP must be a private, loopback or VPN address")
+        if not any(
+            address.version == network.version and address in network
+            for network in networks
+        ):
+            raise ValueError("Android gateway IP is outside ANDROID_GATEWAY_ALLOWED_CIDRS")
+    else:
+        if parsed.scheme != "https":
+            raise ValueError("PRIVATE Android gateway URLs must use HTTPS")
+        if address is not None:
+            if not any(
+                address.version == network.version and address in network
+                for network in networks
+            ):
+                raise ValueError("Private Android gateway IP is outside ANDROID_GATEWAY_ALLOWED_CIDRS")
+        else:
+            hosts = {
+                item.strip().lower()
+                for item in (
+                    allowed_private_hosts or settings.android_gateway_private_allowed_hosts
+                ).split(",")
+                if item.strip()
+            }
+            if parsed.hostname.lower() not in hosts:
+                raise ValueError("PRIVATE Android gateway hostname is not in ANDROID_GATEWAY_PRIVATE_ALLOWED_HOSTS")
+
     return value
-
 
 class AndroidGatewayProvider:
     """One HTTP client per operation; no automatic retry after uncertain POST results."""
@@ -106,9 +135,12 @@ class AndroidGatewayProvider:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.credentials = credentials
-        self.base_url = validate_android_gateway_base_url(credentials.base_url)
         if credentials.api_mode not in {"LOCAL", "PRIVATE"}:
             raise ValueError("Android gateway api_mode must be LOCAL or PRIVATE")
+        self.base_url = validate_android_gateway_base_url(
+            credentials.base_url,
+            api_mode=credentials.api_mode,
+        )
         if not credentials.username or not credentials.password:
             raise ValueError("Android gateway Basic Auth credentials are required")
         self.timeout_seconds = timeout_seconds or settings.android_gateway_http_timeout_seconds
