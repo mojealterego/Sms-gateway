@@ -350,6 +350,14 @@ class GatewayDeviceOut(APIModel):
     registration_error_code: str | None = None
 
 
+class GatewayDeviceStatusRequest(APIModel):
+    status: Literal["PENDING", "QUARANTINE", "DISABLED"]
+
+
+class GatewaySimStatusRequest(APIModel):
+    status: Literal["ACTIVE", "QUARANTINE", "DISABLED", "OFFLINE"]
+
+
 class GatewaySimOut(APIModel):
     id: UUID
     gateway_device_id: UUID
