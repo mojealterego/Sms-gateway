@@ -1,0 +1,10 @@
+# Kamailio permissions address file.
+# Group 1: the only internal source allowed to originate WSS-agent INVITEs.
+# Keep this equal to FREESWITCH_CONTAINER_IP in .env.
+1 172.30.241.20 32 0 freeswitch
+
+# Group 2: carrier-originated inbound SIP peers.
+# No external carrier is trusted by default. Add the operator's published
+# signalling IP/CIDR here after receiving it from the operator, e.g.:
+# 2 203.0.113.10 32 0 operator-sip-primary
+# Never add 0.0.0.0/0 or a broad public subnet.
