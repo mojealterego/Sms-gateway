@@ -1450,7 +1450,7 @@ async def _process_android_gateway_event(
             content = message_value
         else:
             content = payload.get("text")
-        sender = payload.get("sender")
+        sender = payload.get("sender") or payload.get("phoneNumber")
         recipient = payload.get("recipient")
 
         if not isinstance(sender, str) or not isinstance(content, str) or not content:
@@ -1478,7 +1478,7 @@ async def _process_android_gateway_event(
                 http_status=403,
                 error_code="ANDROID_MO_TENANT_MISMATCH",
             )
-        sim_number_e164 = sim["phone_number"]
+        sim_number_e164 = sim["phone_number"] or sim.get("e164_number")
         if not isinstance(sim_number_e164, str):
             raise AndroidWebhookError(
                 "Android SIM has no configured E.164 number",
@@ -1516,7 +1516,7 @@ async def _process_android_gateway_event(
             )
         return
 
-    if event_type in {"sms:sent", "sms:delivered", "sms:failed", "sms:cancelled"}:
+    if event_type in {"message:sent", "message:delivered", "message:failed", "message:cancelled"}:
         message_id = payload.get("messageId") or payload.get("id")
         if not isinstance(message_id, str):
             raise AndroidWebhookError(
@@ -1540,10 +1540,10 @@ async def _process_android_gateway_event(
             )
 
         status_map = {
-            "sms:sent": "SENT",
-            "sms:delivered": "DELIVRD",
-            "sms:failed": "FAILED",
-            "sms:cancelled": "FAILED",
+            "message:sent": "SENT",
+            "message:delivered": "DELIVRD",
+            "message:failed": "FAILED",
+            "message:cancelled": "FAILED",
         }
         next_status = status_map[event_type]
         async with SessionLocal() as db:
@@ -1577,10 +1577,10 @@ async def _process_android_gateway_event(
                     )
 
                 current = row["agg_status"]
-                if event_type == "sms:sent":
+                if event_type == "message:sent":
                     allowed = {"QUEUED", "ENROUTE", "UNKNOWN"}
                     aggregate = "SENT" if current in allowed else current
-                elif event_type == "sms:delivered":
+                elif event_type == "message:delivered":
                     aggregate = "FAILED" if current == "FAILED" else "DELIVRD"
                 else:
                     aggregate = "DELIVRD" if current == "DELIVRD" else "FAILED"
@@ -1616,7 +1616,7 @@ async def _process_android_gateway_event(
                     event_type.replace(":", "."),
                     event_data,
                 )
-                if event_type == "sms:sent":
+                if event_type == "message:sent":
                     await gateway_cost_ledger.record_android_sms(
                         db,
                         tenant_id=tenant_id,
