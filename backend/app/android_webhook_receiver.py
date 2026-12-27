@@ -272,6 +272,7 @@ class AndroidWebhookReceiver:
             await self._finish_event(
                 device_id=normalized_device_id,
                 provider_event_id=provider_event_id,
+                attempt=claim_attempt,
                 success=False,
                 error_code="ANDROID_WEBHOOK_PROCESSING_ERROR",
             )
@@ -386,7 +387,7 @@ class AndroidWebhookReceiver:
                         http_status=503,
                         error_code="ANDROID_WEBHOOK_BUSY",
                     )
-                await db.execute(
+                result = await db.execute(
                     text("""
                       UPDATE gateway_webhook_events
                       SET processing_status='PROCESSING',
