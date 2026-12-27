@@ -377,3 +377,20 @@ The HTTP client sends the calculated SMPP `coding` value (0 for GSM7, 8 for UCS2
 
 **Native Jasmin DLR is handled by a separate form endpoint.** Jasmin posts `id`, optional `id_smsc`, `message_status`, `level`, `connector` and optional `err` as `application/x-www-form-urlencoded`. `/internal/jasmin/native-dlr` validates a dedicated high-entropy `JASMIN_DLR_TOKEN`, correlates by Jasmin `id`, stores the SMSC ID only when received, commits the update, then returns the exact body `ACK/Jasmin`. The existing `/internal/jasmin/dlr` JSON+HMAC endpoint remains separate. The callback URL contains a bearer token in its query string: restrict access to the private Docker network or an allowlisted reverse proxy, redact query strings in access logs, rotate the token after suspected exposure, and use HTTPS outside the private network. On existing databases, back up PostgreSQL and apply `0004_native_jasmin_dlr.sql` before enabling HTTP mode. Example: `docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/0004_native_jasmin_dlr.sql`.nature validation.
 
+
+### PostgreSQL E2E: concurrency i pełny cykl SMS
+
+Testy wymagają **oddzielnej, jednorazowej bazy PostgreSQL**. Nie uruchamiaj ich na bazie produkcyjnej ani na bazie zawierającej dane użytkowników. Kontener testowy używa db/init.sql, portu loopback 55432 i pamięci tymczasowej.
+
+```bash
+docker compose -f docker-compose.integration.yml up -d --wait
+cd backend
+python -m pip install -r requirements-dev.txt
+TEST_DATABASE_URL='postgresql+asyncpg://sms_gateway_test:sms_gateway_test_only@127.0.0.1:55432/sms_gateway_test' PYTHONPATH=. pytest -m postgres_e2e -q
+```
+
+Zakres:
+- test_postgres_concurrent_webhook_claim_and_attempt_fencing: dwa równoległe claimy tego samego eventu na PostgreSQL, blokada wiersza, lease reclaim i odrzucenie finalizacji przez starego workera.
+- test_postgres_android_mo_to_mt_submission_and_final_dlr: MO przez procesor Android, zapis MO, utworzenie MT/outbox, produkcyjny claim i worker submission z symulowanym transportem, sms:sent, a następnie sms:delivered i kontrola DELIVRD.
+
+Testy tworzą rekordy z losowymi UUID. Dane pozostają w jednorazowym kontenerze testowym; po zakończeniu usuń kontener i jego dane: docker compose -f docker-compose.integration.yml down -v.
