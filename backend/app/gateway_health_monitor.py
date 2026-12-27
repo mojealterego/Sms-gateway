@@ -33,6 +33,7 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
     for device in devices:
         device_id = str(device["id"])
         tenant_id = str(device["tenant_id"])
+        registered: list[str] = []
         try:
             async with SessionLocal() as db:
                 credentials = await gateway_device_registry.get_credentials(
@@ -75,6 +76,7 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                           last_seen_at=CASE WHEN :healthy THEN now() ELSE last_seen_at END,
                           last_health_ok_at=CASE WHEN :healthy THEN now() ELSE last_health_ok_at END,
                           last_error_code=:error,
+                          registered_webhooks=CAST(:events AS jsonb),
                           updated_at=now()
                       WHERE id=CAST(:id AS uuid)
                         AND status NOT IN ('DISABLED','QUARANTINE')
@@ -83,6 +85,7 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                         "status": status,
                         "healthy": healthy,
                         "error": error_code,
+                        "events": __import__("json").dumps(registered),
                         "id": device_id,
                     },
                 )
