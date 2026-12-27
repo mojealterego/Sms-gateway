@@ -70,6 +70,30 @@ class SimNumberPool:
         if current is None:
             raise LookupError("Android SIM is offline, quarantined or disabled")
 
+        number = (await db.execute(
+            text("""
+              SELECT id
+              FROM number_pool
+              WHERE id=CAST(:number_id AS uuid)
+                AND tenant_id=CAST(:tenant AS uuid)
+                AND gateway_sim_id=CAST(:sim AS uuid)
+                AND e164_number=:source_e164
+                AND status='ACTIVE'
+                AND verified_at IS NOT NULL
+                AND sms_transport='ANDROID'
+                AND capabilities->>'sms_mt'='true'
+              FOR UPDATE
+            """),
+            {
+                "number_id": number_id,
+                "tenant": tenant_id,
+                "sim": gateway_sim_id,
+                "source_e164": source_e164,
+            },
+        )).mappings().first()
+        if number is None:
+            raise LookupError("Android sender number is no longer active, verified or MT-capable")
+
         result = await db.execute(
             text("""
               UPDATE gateway_sims s
