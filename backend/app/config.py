@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     # Android SIM gateway. Local mode talks directly to private device IPs.
     android_gateway_allowed_cidrs: str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
     android_gateway_private_allowed_hosts: str = ""
+    android_gateway_ca_bundle: str = ""
     android_gateway_webhook_base_url: str = ""
     android_gateway_credentials_encryption_key: SecretStr = SecretStr("")
     android_gateway_webhook_max_age_seconds: int = Field(default=300, ge=30, le=900)
