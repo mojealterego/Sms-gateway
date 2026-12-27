@@ -54,6 +54,40 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                 device_id=device_id,
             )
             webhooks_ready = set(registered) == set(ANDROID_WEBHOOK_EVENTS)
+
+            provider_devices = await provider.list_devices()
+            if credentials.provider_device_id:
+                matching_devices = [
+                    item for item in provider_devices
+                    if item.get("id") == credentials.provider_device_id
+                ]
+            elif credentials.api_mode == "LOCAL" and len(provider_devices) == 1:
+                matching_devices = provider_devices
+            else:
+                matching_devices = []
+
+            if len(matching_devices) != 1:
+                raise RuntimeError("Android provider device identity is missing or ambiguous")
+
+            provider_device = matching_devices[0]
+            provider_id = provider_device.get("id")
+            sim_cards = provider_device.get("simCards")
+            if (
+                not isinstance(provider_id, str)
+                or not 1 <= len(provider_id) <= 21
+                or not isinstance(sim_cards, list)
+            ):
+                raise RuntimeError("Android provider device inventory is incomplete")
+
+            async with SessionLocal() as db:
+                await gateway_device_registry.sync_sim_cards(
+                    db,
+                    tenant_id=tenant_id,
+                    device_id=device_id,
+                    provider_device_id=provider_id,
+                    sim_cards=sim_cards,
+                )
+
             reachable = await provider.health()
             healthy = webhooks_ready and reachable
             status = "ONLINE" if healthy else "PENDING" if reachable else "OFFLINE"
