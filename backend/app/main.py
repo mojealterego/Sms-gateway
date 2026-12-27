@@ -1605,13 +1605,14 @@ async def _process_android_gateway_event(
             and isinstance(health_payload.get("status"),str)
             else ""
         )
-        if health_status not in {"healthy","ok","ready","pass","degraded","unhealthy","unavailable"}:
+        if health_status not in {"pass","warn","fail","healthy","ok","ready","degraded","unhealthy","unavailable"}:
             raise AndroidWebhookError(
                 "Android system ping has an invalid health status",
                 http_status=422,
                 error_code="ANDROID_PING_HEALTH_INVALID",
             )
-        device_healthy = health_status in {"healthy","ok","ready","pass"}
+        device_healthy = health_status in {"pass","healthy","ok","ready"}
+        device_degraded = health_status in {"warn","degraded"}
         async with SessionLocal() as db:
             async with db.begin():
                 result = await db.execute(
@@ -1619,10 +1620,12 @@ async def _process_android_gateway_event(
                       UPDATE gateway_devices
                       SET provider_device_id=COALESCE(provider_device_id,:provider_id),
                           status=CASE
-                            WHEN NOT CAST(:device_healthy AS boolean) THEN 'OFFLINE'
                             WHEN registered_webhooks @> CAST(:required_webhooks AS jsonb)
-                              THEN 'ONLINE'
-                            ELSE 'PENDING'
+                              AND CAST(:device_healthy AS boolean) THEN 'ONLINE'
+                            WHEN CAST(:device_degraded AS boolean)
+                              OR registered_webhooks @> CAST(:required_webhooks AS jsonb)
+                                  IS FALSE THEN 'PENDING'
+                            ELSE 'OFFLINE'
                           END,
                           last_seen_at=now(),
                           last_health_ok_at=CASE
@@ -1630,10 +1633,14 @@ async def _process_android_gateway_event(
                             ELSE last_health_ok_at
                           END,
                           last_error_code=CASE
-                            WHEN NOT CAST(:device_healthy AS boolean) THEN 'ANDROID_DEVICE_UNHEALTHY'
-                            WHEN registered_webhooks @> CAST(:required_webhooks AS jsonb)
+                            WHEN CAST(:device_healthy AS boolean)
+                              AND registered_webhooks @> CAST(:required_webhooks AS jsonb)
                               THEN NULL
-                            ELSE 'ANDROID_WEBHOOK_REGISTRATION_INCOMPLETE'
+                            WHEN CAST(:device_degraded AS boolean)
+                              THEN 'ANDROID_DEVICE_DEGRADED'
+                            WHEN registered_webhooks @> CAST(:required_webhooks AS jsonb)
+                              IS FALSE THEN 'ANDROID_WEBHOOK_REGISTRATION_INCOMPLETE'
+                            ELSE 'ANDROID_DEVICE_UNHEALTHY'
                           END,
                           updated_at=now()
                       WHERE id=CAST(:device AS uuid)
@@ -1644,6 +1651,7 @@ async def _process_android_gateway_event(
                     {
                         "provider_id": provider_device_id,
                         "device_healthy":device_healthy,
+                        "device_degraded":device_degraded,
                         "required_webhooks": json.dumps(list(ANDROID_WEBHOOK_EVENTS)),
                         "device": device_id,
                         "tenant": tenant_id,
