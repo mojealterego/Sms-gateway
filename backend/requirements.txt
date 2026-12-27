@@ -12,3 +12,4 @@ python-multipart==0.0.20
 # async database sessions/query execution and SIP JWT issuance.
 SQLAlchemy[asyncio]==2.0.40
 PyJWT==2.10.1
+cryptography==44.0.2
