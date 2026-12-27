@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 
 from sqlalchemy import text
@@ -85,7 +86,7 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                         "status": status,
                         "healthy": healthy,
                         "error": error_code,
-                        "events": __import__("json").dumps(registered),
+                        "events": json.dumps(registered),
                         "id": device_id,
                     },
                 )
