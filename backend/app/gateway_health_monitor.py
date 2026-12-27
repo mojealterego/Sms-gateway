@@ -75,7 +75,6 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                     text("""
                       UPDATE gateway_sims
                       SET status=CASE
-                            WHEN :healthy AND status='OFFLINE' THEN 'ACTIVE'
                             WHEN NOT :healthy AND status='ACTIVE' THEN 'OFFLINE'
                             ELSE status
                           END,
