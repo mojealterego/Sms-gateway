@@ -1875,9 +1875,13 @@ async def _process_android_gateway_event(
                     )
 
                 if event_type == "sms:sent":
-                    # One logical send event per message. Replays after a crash
-                    # must not create another customer webhook or billing entry.
-                    should_emit_event = row["gateway_event_id"] is None
+                    # A terminal failure/cancellation may arrive before this webhook
+                    # because provider retries can reorder deliveries. Never regress it.
+                    should_emit_event = (
+                        row["gateway_event_id"] is None
+                        and row["gateway_failed_event_id"] is None
+                        and row["gateway_cancelled_event_id"] is None
+                    )
                     if should_emit_event:
                         reported_parts = payload.get("partsCount", int(row["parts_count"]))
                         try:
@@ -1942,7 +1946,10 @@ async def _process_android_gateway_event(
                             "event_id": provider_event_id,
                         },
                     )).scalar_one_or_none())
-                    should_emit_event = not already_applied
+                    should_emit_event = (
+                        not already_applied
+                        and row["gateway_cancelled_event_id"] is None
+                    )
                     if should_emit_event:
                         pending_part = (await db.execute(
                             text("""
@@ -1966,12 +1973,16 @@ async def _process_android_gateway_event(
                                 {"message": normalized_message_id},
                             )).scalar_one())
                             if part_count == 0:
-                                raise AndroidWebhookError(
-                                    "Android delivery report arrived before sent correlation",
-                                    http_status=503,
-                                    error_code="ANDROID_DLR_PARTS_NOT_READY",
-                                )
-                            should_emit_event = False
+                                if row["gateway_failed_event_id"] is not None:
+                                    should_emit_event = False
+                                else:
+                                    raise AndroidWebhookError(
+                                        "Android delivery report arrived before sent correlation",
+                                        http_status=503,
+                                        error_code="ANDROID_DLR_PARTS_NOT_READY",
+                                    )
+                            else:
+                                should_emit_event = False
                         else:
                             await db.execute(
                                 text("""
@@ -1988,35 +1999,76 @@ async def _process_android_gateway_event(
                             )
 
                 elif event_type == "sms:failed":
-                    # One failure event means at least one part failed. Any parts
-                    # already delivered remain DELIVRD; unresolved parts fail.
-                    should_emit_event = row["gateway_failed_event_id"] is None
+                    # The provider sends one logical failure event when any part
+                    # fails; the other parts may still be delivered later. Mark
+                    # exactly one pending segment and preserve the rest as ENROUTE.
+                    should_emit_event = (
+                        row["gateway_failed_event_id"] is None
+                        and row["gateway_cancelled_event_id"] is None
+                    )
                     if should_emit_event:
-                        await db.execute(
+                        part_states_now = (await db.execute(
                             text("""
-                              UPDATE sms_messages
-                              SET gateway_failed_event_id=:event_id
-                              WHERE id=CAST(:message AS uuid)
-                                AND gateway_failed_event_id IS NULL
-                            """),
-                            {
-                                "event_id": provider_event_id,
-                                "message": normalized_message_id,
-                            },
-                        )
-                        await db.execute(
-                            text("""
-                              UPDATE sms_parts_dlr
-                              SET dlr_state='UNDELIV',
-                                  done_at=COALESCE(done_at,now())
+                              SELECT id
+                              FROM sms_parts_dlr
                               WHERE message_id=CAST(:message AS uuid)
                                 AND dlr_state IN ('QUEUED','SENT','ENROUTE')
+                              ORDER BY part_seq
+                              LIMIT 1
+                              FOR UPDATE
                             """),
                             {"message": normalized_message_id},
-                        )
+                        )).scalar_one_or_none()
+                        part_count_now = int((await db.execute(
+                            text("""
+                              SELECT COUNT(*) FROM sms_parts_dlr
+                              WHERE message_id=CAST(:message AS uuid)
+                            """),
+                            {"message": normalized_message_id},
+                        )).scalar_one())
+                        if part_count_now > 0 and part_states_now is None:
+                            # All parts are already terminal; a delayed failure
+                            # callback cannot overwrite their recorded outcomes.
+                            should_emit_event = False
+                        else:
+                            await db.execute(
+                                text("""
+                                  UPDATE sms_messages
+                                  SET gateway_failed_event_id=:event_id
+                                  WHERE id=CAST(:message AS uuid)
+                                    AND gateway_failed_event_id IS NULL
+                                """),
+                                {
+                                    "event_id": provider_event_id,
+                                    "message": normalized_message_id,
+                                },
+                            )
+                            if part_states_now is not None:
+                                reason = payload.get("reason")
+                                reason_text = (
+                                    str(reason).replace("\\x00", "")[:32]
+                                    if reason is not None
+                                    else "ANDROID_FAILED"
+                                )
+                                await db.execute(
+                                    text("""
+                                      UPDATE sms_parts_dlr
+                                      SET dlr_state='UNDELIV',
+                                          network_err=:reason,
+                                          done_at=COALESCE(done_at,now())
+                                      WHERE id=:part_id
+                                    """),
+                                    {
+                                        "reason": reason_text,
+                                        "part_id": part_states_now,
+                                    },
+                                )
 
                 else:  # sms:cancelled is sent only before any segment was transmitted.
-                    should_emit_event = row["gateway_cancelled_event_id"] is None
+                    should_emit_event = (
+                        row["gateway_cancelled_event_id"] is None
+                        and row["gateway_failed_event_id"] is None
+                    )
                     if should_emit_event:
                         if row["gateway_event_id"] is not None:
                             # A cancelled notification after sms:sent contradicts the
