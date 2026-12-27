@@ -248,13 +248,14 @@ class AndroidWebhookReceiver:
                         error_code="ANDROID_DEVICE_ID_MISMATCH",
                     )
 
-        tenant_id = await self._claim_event(
+        claim = await self._claim_event(
             device_id=normalized_device_id,
             provider_event_id=provider_event_id,
             event_type=event_type,
         )
-        if tenant_id is None:
+        if claim is None:
             return {"accepted": True, "duplicate": True, "event_id": provider_event_id}
+        tenant_id, claim_attempt = claim
 
         try:
             await process_event(tenant_id, normalized_device_id, envelope)
@@ -262,6 +263,7 @@ class AndroidWebhookReceiver:
             await self._finish_event(
                 device_id=normalized_device_id,
                 provider_event_id=provider_event_id,
+                attempt=claim_attempt,
                 success=False,
                 error_code=exc.error_code,
             )
@@ -282,6 +284,7 @@ class AndroidWebhookReceiver:
         await self._finish_event(
             device_id=normalized_device_id,
             provider_event_id=provider_event_id,
+            attempt=claim_attempt,
             success=True,
             error_code=None,
         )
@@ -306,7 +309,7 @@ class AndroidWebhookReceiver:
         device_id: str,
         provider_event_id: str,
         event_type: str,
-    ) -> str | None:
+    ) -> tuple[str, int] | None:
         async with SessionLocal() as db:
             async with db.begin():
                 device = (await db.execute(
@@ -341,7 +344,7 @@ class AndroidWebhookReceiver:
                         'PROCESSING',1,now()
                       )
                       ON CONFLICT(gateway_device_id,provider_event_id) DO NOTHING
-                      RETURNING id
+                      RETURNING attempts
                     """),
                     {
                         "tenant": str(device["tenant_id"]),
@@ -350,12 +353,13 @@ class AndroidWebhookReceiver:
                         "event": event_type,
                     },
                 )
-                if inserted.scalar_one_or_none() is not None:
-                    return str(device["tenant_id"])
+                inserted_attempt = inserted.scalar_one_or_none()
+                if inserted_attempt is not None:
+                    return str(device["tenant_id"]), int(inserted_attempt)
 
                 existing = (await db.execute(
                     text("""
-                      SELECT id,processing_status,received_at,processing_started_at
+                      SELECT id,processing_status,received_at,processing_started_at,attempts
                       FROM gateway_webhook_events
                       WHERE gateway_device_id=CAST(:device AS uuid)
                         AND provider_event_id=:event_id
@@ -390,22 +394,33 @@ class AndroidWebhookReceiver:
                           processing_started_at=now(),
                           last_error_code=NULL
                       WHERE id=:id
+                      RETURNING attempts
                     """),
                     {"id": existing["id"]},
                 )
-                return str(device["tenant_id"])
+                reclaimed_attempt = result.scalar_one_or_none()
+                if reclaimed_attempt is None:
+                    raise AndroidWebhookError(
+                        "Android webhook lease could not be reclaimed",
+                        http_status=503,
+                        error_code="ANDROID_WEBHOOK_CLAIM_FAILED",
+                    )
+                return str(device["tenant_id"]), int(reclaimed_attempt)
 
     async def _finish_event(
         self,
         *,
         device_id: str,
         provider_event_id: str,
+        attempt: int,
         success: bool,
         error_code: str | None,
-    ) -> None:
+    ) -> bool:
+        if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+            raise ValueError("Webhook processing attempt must be a positive integer")
         async with SessionLocal() as db:
             async with db.begin():
-                await db.execute(
+                result = await db.execute(
                     text("""
                       UPDATE gateway_webhook_events
                       SET processing_status=:status,
@@ -413,6 +428,9 @@ class AndroidWebhookReceiver:
                           processed_at=CASE WHEN :success THEN now() ELSE processed_at END
                       WHERE gateway_device_id=CAST(:device AS uuid)
                         AND provider_event_id=:event_id
+                        AND attempts=:attempt
+                        AND processing_status='PROCESSING'
+                      RETURNING id
                     """),
                     {
                         "status": "PROCESSED" if success else "FAILED",
@@ -420,8 +438,10 @@ class AndroidWebhookReceiver:
                         "success": success,
                         "device": device_id,
                         "event_id": provider_event_id,
+                        "attempt": attempt,
                     },
                 )
+                return result.scalar_one_or_none() is not None
 
 
 android_webhook_receiver = AndroidWebhookReceiver()
