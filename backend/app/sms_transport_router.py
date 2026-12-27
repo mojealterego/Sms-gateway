@@ -80,6 +80,8 @@ class SmsTransportRouter:
                     db,
                     tenant_id=str(job["tenant_id"]),
                     gateway_sim_id=str(gateway_sim_id),
+                    number_id=str(job["number_id"]),
+                    source_e164=str(job["source_e164"]),
                     parts_count=int(job["parts_count"]),
                 )
 
