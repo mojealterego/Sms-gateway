@@ -64,18 +64,30 @@ ALTER TABLE number_pool
 ALTER TABLE number_pool
     ADD COLUMN IF NOT EXISTS gateway_sim_id UUID;
 
-ALTER TABLE number_pool
-    ADD CONSTRAINT fk_number_pool_gateway_sim
-    FOREIGN KEY (gateway_sim_id) REFERENCES gateway_sims(id) ON DELETE RESTRICT
-    NOT VALID;
+DO $
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'fk_number_pool_gateway_sim'
+    ) THEN
+        ALTER TABLE number_pool
+            ADD CONSTRAINT fk_number_pool_gateway_sim
+            FOREIGN KEY (gateway_sim_id) REFERENCES gateway_sims(id) ON DELETE RESTRICT
+            NOT VALID;
+    END IF;
 
-ALTER TABLE number_pool
-    ADD CONSTRAINT ck_number_pool_sms_transport
-    CHECK (
-        (sms_transport = 'SMPP' AND gateway_sim_id IS NULL)
-        OR
-        (sms_transport = 'ANDROID' AND gateway_sim_id IS NOT NULL)
-    ) NOT VALID;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'ck_number_pool_sms_transport'
+    ) THEN
+        ALTER TABLE number_pool
+            ADD CONSTRAINT ck_number_pool_sms_transport
+            CHECK (
+                (sms_transport = 'SMPP' AND gateway_sim_id IS NULL)
+                OR
+                (sms_transport = 'ANDROID' AND gateway_sim_id IS NOT NULL)
+            ) NOT VALID;
+    END IF;
+END;
+$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_number_pool_gateway_sim
     ON number_pool (gateway_sim_id)
