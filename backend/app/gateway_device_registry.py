@@ -137,7 +137,7 @@ class GatewayDeviceRegistry:
             "id": device_id,
             "display_name": display_name.strip(),
             "api_mode": api_mode,
-            "status": "PENDING" if registration_error else "OFFLINE",
+            "status": "PENDING",
             "callback_url": callback,
             "registered_webhooks": registered,
             "registration_error_code": registration_error,
@@ -249,7 +249,7 @@ class GatewayDeviceRegistry:
         async with db.begin():
             device = (await db.execute(
                 text("""
-                  SELECT id,provider_device_id,status
+                  SELECT id,provider_device_id,status,registered_webhooks
                   FROM gateway_devices
                   WHERE id=CAST(:id AS uuid) AND tenant_id=CAST(:tenant AS uuid)
                   FOR UPDATE
@@ -265,12 +265,24 @@ class GatewayDeviceRegistry:
             await db.execute(
                 text("""
                   UPDATE gateway_devices
-                  SET provider_device_id=:provider_id,status='ONLINE',
+                  SET provider_device_id=:provider_id,
+                      status=CASE
+                        WHEN CAST(:webhooks_ready AS boolean) THEN 'ONLINE'
+                        ELSE 'PENDING'
+                      END,
                       last_seen_at=now(),last_health_ok_at=now(),
-                      last_error_code=NULL,updated_at=now()
+                      last_error_code=CASE
+                        WHEN CAST(:webhooks_ready AS boolean) THEN NULL
+                        ELSE 'ANDROID_WEBHOOK_REGISTRATION_INCOMPLETE'
+                      END,
+                      updated_at=now()
                   WHERE id=CAST(:id AS uuid)
                 """),
-                {"provider_id": provider_device_id, "id": device_id},
+                {
+                    "provider_id": provider_device_id,
+                    "webhooks_ready": set(device["registered_webhooks"] or []) >= set(ANDROID_WEBHOOK_EVENTS),
+                    "id": device_id,
+                },
             )
             active_numbers: list[int] = []
             for card in sim_cards:
