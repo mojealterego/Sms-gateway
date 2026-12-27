@@ -188,6 +188,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_sms_messages_gateway_event
     ON sms_messages (tenant_id, gateway_event_id)
     WHERE gateway_event_id IS NOT NULL;
 
+ALTER TABLE sms_messages
+    ADD COLUMN IF NOT EXISTS gateway_delivered_event_id VARCHAR(128);
+ALTER TABLE sms_messages
+    ADD COLUMN IF NOT EXISTS gateway_failed_event_id VARCHAR(128);
+ALTER TABLE sms_messages
+    ADD COLUMN IF NOT EXISTS gateway_cancelled_event_id VARCHAR(128);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sms_messages_gateway_delivered_event
+    ON sms_messages (tenant_id, gateway_delivered_event_id)
+    WHERE gateway_delivered_event_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sms_messages_gateway_failed_event
+    ON sms_messages (tenant_id, gateway_failed_event_id)
+    WHERE gateway_failed_event_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sms_messages_gateway_cancelled_event
+    ON sms_messages (tenant_id, gateway_cancelled_event_id)
+    WHERE gateway_cancelled_event_id IS NOT NULL;
+
 ALTER TABLE sms_parts_dlr
     ADD COLUMN IF NOT EXISTS gateway_event_id VARCHAR(128);
 
