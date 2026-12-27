@@ -5,7 +5,9 @@ import base64
 import binascii
 import secrets
 
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from .config import reveal_secret, settings
 
@@ -68,7 +70,14 @@ def fingerprint_device_identifier(value: str, *, context: str) -> str:
 
     if not isinstance(value, str) or not value or len(value) > 256:
         raise GatewayCredentialError("Device identifier is invalid")
-    key = _encryption_key()
+    # Domain-separate the ICCID HMAC key from the AES-GCM encryption key.
+    # This prevents cross-protocol key reuse when the same root secret is rotated.
+    key = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=b"android-gateway/iccid-fingerprint/v1",
+    ).derive(_encryption_key())
     return hmac.new(
         key,
         context.encode("utf-8") + b"\x00" + value.encode("utf-8"),
