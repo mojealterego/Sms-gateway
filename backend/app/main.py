@@ -1665,7 +1665,7 @@ async def _process_android_gateway_event(
             content = message_value
         else:
             content = payload.get("text")
-        sender = payload.get("sender")
+        sender = payload.get("sender") or payload.get("phoneNumber")
         recipient = payload.get("recipient")
 
         if not isinstance(sender, str) or not isinstance(content, str) or not content:
