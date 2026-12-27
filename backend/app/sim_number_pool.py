@@ -14,6 +14,8 @@ class SimNumberPool:
         *,
         tenant_id: str,
         gateway_sim_id: str,
+        number_id: str,
+        source_e164: str,
         parts_count: int,
     ) -> dict[str, Any]:
         if not 1 <= parts_count <= 10:
@@ -102,7 +104,13 @@ class SimNumberPool:
                         s.daily_sms_cap,s.daily_sms_sent,s.sms_cost_micropln,
                         s.monthly_cost_micropln
             """),
-            {"sim": gateway_sim_id, "tenant": tenant_id, "parts": parts_count},
+            {
+                "sim": gateway_sim_id,
+                "tenant": tenant_id,
+                "number_id": number_id,
+                "source_e164": source_e164,
+                "parts": parts_count,
+            },
         )
         row = result.mappings().first()
         if row is None:
