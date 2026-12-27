@@ -382,12 +382,14 @@ The HTTP client sends the calculated SMPP `coding` value (0 for GSM7, 8 for UCS2
 
 Testy wymagają **oddzielnej, jednorazowej bazy PostgreSQL**. Nie uruchamiaj ich na bazie produkcyjnej ani na bazie zawierającej dane użytkowników. Kontenery testowe używają db/init.sql, PostgreSQL na porcie loopback 55432 i RabbitMQ na porcie loopback 5673; dane usług są przechowywane w pamięci tymczasowej.
 
+Uruchom z katalogu głównego repozytorium:
+
 ```bash
-docker compose -f docker-compose.integration.yml up -d --wait
-cd backend
-python -m pip install -r requirements-dev.txt
-TEST_DATABASE_URL='postgresql+asyncpg://sms_gateway_test:sms_gateway_test_only@127.0.0.1:55432/sms_gateway_test' PYTHONPATH=. pytest -m postgres_e2e -q
+python3 -m pip install -r backend/requirements-dev.txt
+bash scripts/run_postgres_e2e.sh
 ```
+
+Runner sprawdza Docker Engine, Docker Compose, zależności Pythona i konfigurację Compose; czeka na healthchecki, zapisuje wersje klienta/serwera, identyfikatory i digesty obrazów, pełny wynik pytest oraz logi kontenerów. Domyślnie po teście wykonuje `docker compose down -v` wyłącznie dla własnego projektu integracyjnego. Artefakty trafiają do `.e2e-results/`; można zmienić katalog przez `E2E_ARTIFACT_DIR`. Ustaw `KEEP_TEST_INFRA=1` wyłącznie wtedy, gdy chcesz pozostawić izolowane kontenery do diagnostyki. Test nie może być uruchamiany na bazie produkcyjnej.
 
 Zakres:
 - test_postgres_concurrent_webhook_claim_and_attempt_fencing: dwa równoległe claimy tego samego eventu na PostgreSQL, blokada wiersza, lease reclaim i odrzucenie finalizacji przez starego workera.
@@ -395,4 +397,4 @@ Zakres:
 - test_postgres_duplicate_rabbitmq_delivery_submits_android_sms_once: dwa rzeczywiste dostarczenia tego samego trwałego joba przez RabbitMQ, produkcyjny consumer i atomowy claim PostgreSQL; sprawdza dwa odebrane delivery, dokładnie jedno wywołanie transportu, attempts=1 oraz końcowy SUBMITTED.
 - test_postgres_rabbitmq_dead_letter_and_preclaim_retry: błędna koperta odrzucona bez requeue trafia do trwałej kolejki sms.outbound.dlq; przejściowy błąd przed zatwierdzeniem claimu PostgreSQL skutkuje nack/requeue, a następna dostawa wykonuje pojedynczy claim i pojedynczą wysyłkę.
 
-Testy tworzą rekordy z losowymi UUID. Dane pozostają w jednorazowym kontenerze testowym; po zakończeniu usuń kontener i jego dane: docker compose -f docker-compose.integration.yml down -v.
+Testy tworzą rekordy z losowymi UUID. Nie traktuj wyniku z pominiętymi testami (skip), zerową liczbą zebranych testów ani samej kontroli statycznej jako zaliczenia O-00.

@@ -16,3 +16,5 @@ coverage/
 secrets/
 *.key
 *.pem
+
+.e2e-results/

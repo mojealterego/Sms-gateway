@@ -242,3 +242,15 @@ Status: projekt sandboxa przeanalizowany; nie wdrożono jeszcze plików `sandbox
 - [ ] PRIVATE profile zgodny z istniejącym stackiem — niezaimplementowany.
 - [ ] Testy kontraktowe i izolacja egress — nieuruchomione.
 - [ ] Koszty/licencje/warunki WhatsApp i operatorów — niezweryfikowane.
+
+
+## O-00 — runner i status przygotowania weryfikacji (2026-12-27)
+
+- [x] Dodano `scripts/run_postgres_e2e.sh`: preflight Docker Engine/Compose i zależności Python, walidacja Compose, oczekiwanie na healthchecki, zapis wersji środowiska i digestów obrazów, log pytest oraz logów usług.
+- [x] Runner używa wyłącznie izolowanego projektu `sms-gateway-postgres-e2e`, loopback portów z `docker-compose.integration.yml` i domyślnie usuwa jego tymczasowe dane po zakończeniu.
+- [x] Artefakty uruchomienia są pomijane przez Git w `.e2e-results/`.
+- [ ] Uruchomić runner i potwierdzić dokładnie cztery testy bez `skip`.
+- [ ] Zachować artefakty: wersje/digesty obrazów, wynik pytest i logi PostgreSQL/RabbitMQ.
+- [ ] Dopiero po wykonaniu powyższych punktów zamknąć O-00 i przejść do O-01.
+
+Status O-00: **OPEN**. Kod testów i runner są obecne; wykonanie runtime nadal nie jest potwierdzone. Nie oznaczać PASS na podstawie przygotowania skryptu ani analizy statycznej.

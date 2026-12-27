@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+COMPOSE_FILE="$ROOT_DIR/docker-compose.integration.yml"
+PYTHON_BIN="\${PYTHON_BIN:-python3}"
+ARTIFACT_ROOT="\${E2E_ARTIFACT_DIR:-$ROOT_DIR/.e2e-results}"
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+RUN_DIR="$ARTIFACT_ROOT/postgres-e2e-$RUN_ID"
+mkdir -p "$RUN_DIR"
+
+COMPOSE=(docker compose --project-name sms-gateway-postgres-e2e -f "$COMPOSE_FILE")
+STACK_ATTEMPTED=0
+
+log() {
+    printf '[postgres-e2e] %s\n' "$*"
+}
+
+cleanup() {
+    local exit_code=$?
+    trap - EXIT
+
+    if (( STACK_ATTEMPTED )); then
+        "\${COMPOSE[@]}" ps -a > "$RUN_DIR/compose-ps.txt" 2>&1 || true
+        "\${COMPOSE[@]}" logs --no-color --timestamps > "$RUN_DIR/compose.log" 2>&1 || true
+
+        if [[ "\${KEEP_TEST_INFRA:-0}" == "1" ]]; then
+            log "KEEP_TEST_INFRA=1: pozostawiam izolowane kontenery do diagnostyki."
+        else
+            if ! "\${COMPOSE[@]}" down -v --remove-orphans > "$RUN_DIR/compose-down.log" 2>&1; then
+                log "UWAGA: sprzątanie Compose nie powiodło się; sprawdź $RUN_DIR/compose-down.log"
+                if (( exit_code == 0 )); then
+                    exit_code=1
+                fi
+            fi
+        fi
+    fi
+
+    log "Artefakty uruchomienia: $RUN_DIR"
+    exit "$exit_code"
+}
+
+trap cleanup EXIT
+
+if [[ ! -f "$COMPOSE_FILE" ]]; then
+    log "Brak pliku docker-compose.integration.yml."
+    exit 2
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+    log "Brak Docker CLI. O-00 wymaga Docker Engine oraz Docker Compose v2."
+    exit 127
+fi
+
+if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+    log "Nie znaleziono interpretera: $PYTHON_BIN"
+    exit 127
+fi
+
+if ! docker info > "$RUN_DIR/docker-info.txt" 2>&1; then
+    log "Docker Engine nie odpowiada. Szczegóły: $RUN_DIR/docker-info.txt"
+    exit 69
+fi
+
+{
+    printf 'timestamp_utc='
+    date -u +%Y-%m-%dT%H:%M:%SZ
+    printf 'python='
+    "$PYTHON_BIN" --version
+    printf 'docker='
+    docker version --format '{{.Client.Version}} / {{.Server.Version}}'
+    printf 'compose='
+    docker compose version
+} > "$RUN_DIR/environment.txt" 2>&1
+
+if ! "$PYTHON_BIN" - <<'PY' > "$RUN_DIR/python-dependencies.txt" 2>&1
+import importlib.util
+import sys
+
+required = ("pytest", "pytest_asyncio", "sqlalchemy", "asyncpg", "aio_pika")
+missing = [name for name in required if importlib.util.find_spec(name) is None]
+if missing:
+    print("Missing Python modules: " + ", ".join(missing))
+    print("Install with: python -m pip install -r backend/requirements-dev.txt")
+    sys.exit(1)
+print("All PostgreSQL/RabbitMQ E2E Python dependencies are available.")
+PY
+then
+    cat "$RUN_DIR/python-dependencies.txt"
+    exit 69
+fi
+
+if ! docker compose -f "$COMPOSE_FILE" config --quiet; then
+    log "docker-compose.integration.yml nie przechodzi walidacji."
+    exit 65
+fi
+
+STACK_ATTEMPTED=1
+"\${COMPOSE[@]}" down -v --remove-orphans > "$RUN_DIR/compose-preclean.log" 2>&1 || true
+"\${COMPOSE[@]}" pull
+"\${COMPOSE[@]}" up -d --wait
+
+{
+    printf 'compose_services:\n'
+    "\${COMPOSE[@]}" ps -a
+    printf '\nimage_digests:\n'
+    for image in postgres:17-alpine rabbitmq:3.13-alpine; do
+        docker image inspect --format '{{.RepoTags}} | {{.Id}} | {{json .RepoDigests}}' "$image"
+    done
+} > "$RUN_DIR/infrastructure.txt" 2>&1
+
+log "Uruchamiam pełny zestaw pytest -m postgres_e2e."
+set +e
+(
+    cd "$ROOT_DIR/backend"
+    export TEST_DATABASE_URL='postgresql+asyncpg://sms_gateway_test:sms_gateway_test_only@127.0.0.1:55432/sms_gateway_test'
+    export PYTHONPATH=.
+    "$PYTHON_BIN" -m pytest -m postgres_e2e -q
+) 2>&1 | tee "$RUN_DIR/pytest.log"
+pipeline_status=$?
+set -e
+
+if (( pipeline_status != 0 )); then
+    log "O-00 NIEZALICZONE. Kod potoku testów: $pipeline_status"
+    exit "$pipeline_status"
+fi
+
+log "Pytest zakończył się kodem 0. Wynik O-00 wymaga potwierdzenia, że uruchomiono wszystkie cztery testy bez skip."
