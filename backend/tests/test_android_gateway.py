@@ -67,7 +67,7 @@ async def test_private_send_uses_third_party_api_path_and_device_id(monkeypatch)
         return httpx.Response(200, json={"id": message_id})
 
     credentials = AndroidGatewayCredentials(
-        base_url="https://gateway.example.test/api/3rdparty/v1",
+        base_url="https://gateway.example.test/3rdparty/v1",
         api_mode="PRIVATE",
         username="private-user",
         password="private-password-long",
@@ -85,7 +85,7 @@ async def test_private_send_uses_third_party_api_path_and_device_id(monkeypatch)
         sim_number=1,
     )
 
-    assert captured["path"] == "/api/3rdparty/v1/messages"
+    assert captured["path"] == "/3rdparty/v1/messages"
     assert captured["payload"]["deviceId"] == "android-device-123"
     assert captured["payload"]["simNumber"] == 1
 
@@ -286,7 +286,7 @@ def test_private_hostname_requires_explicit_allowlist(monkeypatch):
     monkeypatch.setattr(settings, "android_gateway_private_allowed_hosts", "")
     with pytest.raises(ValueError, match="not in ANDROID_GATEWAY_PRIVATE_ALLOWED_HOSTS"):
         validate_android_gateway_base_url(
-            "https://gateway.example.test/api/3rdparty/v1",
+            "https://gateway.example.test/3rdparty/v1",
             api_mode="PRIVATE",
         )
 
@@ -296,6 +296,6 @@ def test_private_hostname_requires_explicit_allowlist(monkeypatch):
         "gateway.example.test",
     )
     assert validate_android_gateway_base_url(
-        "https://gateway.example.test/api/3rdparty/v1",
+        "https://gateway.example.test/3rdparty/v1",
         api_mode="PRIVATE",
-    ) == "https://gateway.example.test/api/3rdparty/v1"
+    ) == "https://gateway.example.test/3rdparty/v1"
