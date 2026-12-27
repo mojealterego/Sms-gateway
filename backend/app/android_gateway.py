@@ -77,7 +77,15 @@ def validate_android_gateway_base_url(
 
     raw_cidrs = allowed_cidrs or settings.android_gateway_allowed_cidrs
     networks = [ipaddress.ip_network(item.strip(), strict=False) for item in raw_cidrs.split(",") if item.strip()]
-    if not any(address.version == network.version and address in network for network in networks):
+    development_loopback = (
+        address.is_loopback
+        and settings.app_env != "production"
+        and (allow_loopback is None or allow_loopback)
+    )
+    if not development_loopback and not any(
+        address.version == network.version and address in network
+        for network in networks
+    ):
         raise ValueError("Android gateway IP is outside ANDROID_GATEWAY_ALLOWED_CIDRS")
     if address.is_unspecified or address.is_multicast or address.is_link_local:
         raise ValueError("Android gateway IP is not a valid unicast LAN endpoint")
@@ -223,8 +231,23 @@ class AndroidGatewayProvider:
     async def list_webhooks(self) -> list[dict[str, Any]]:
         path = self._path("webhooks", "webhooks")
         response = await self._request("GET", path)
-        value = self._response_json(response)
-        rows = value.get("webhooks", value.get("items", []))
+        if not response.content:
+            return []
+        try:
+            value = response.json()
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+            raise AndroidGatewayError(
+                "Android gateway returned a malformed webhook list",
+                error_code="ANDROID_WEBHOOK_LIST_INVALID",
+                uncertain=False,
+                http_status=response.status_code,
+            ) from exc
+        if isinstance(value, list):
+            rows = value
+        elif isinstance(value, dict):
+            rows = value.get("webhooks", value.get("items", []))
+        else:
+            rows = None
         if not isinstance(rows, list):
             raise AndroidGatewayError(
                 "Android gateway returned an invalid webhook list",
