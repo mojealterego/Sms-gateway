@@ -16,7 +16,11 @@ from .android_gateway import (
     validate_android_gateway_base_url,
 )
 from .config import settings
-from .gateway_crypto import decrypt_device_secret, encrypt_device_secret
+from .gateway_crypto import (
+    decrypt_device_secret,
+    encrypt_device_secret,
+    fingerprint_device_identifier,
+)
 
 E164_PL = re.compile(r"^\+48[1-9][0-9]{8}$")
 
@@ -280,27 +284,72 @@ class GatewayDeviceRegistry:
                 if not 1 <= sim_number <= 3 or not 0 <= slot_index <= 2:
                     continue
                 active_numbers.append(sim_number)
+
                 raw_phone = card.get("phoneNumber")
-                phone = raw_phone.strip() if isinstance(raw_phone, str) else None
+                phone = raw_phone.strip() if isinstance(raw_phone, str) and raw_phone.strip() else None
                 if phone and not E164_PL.fullmatch(phone):
                     phone = None
+
                 raw_iccid = card.get("iccid")
-                iccid_last4 = (
-                    re.sub(r"\D", "", raw_iccid)[-4:]
-                    if isinstance(raw_iccid, str) and len(re.sub(r"\D", "", raw_iccid)) >= 4
+                digits = re.sub(r"\D", "", raw_iccid) if isinstance(raw_iccid, str) else ""
+                valid_iccid = 15 <= len(digits) <= 22
+                iccid_last4 = digits[-4:] if valid_iccid else None
+                iccid_fingerprint = (
+                    fingerprint_device_identifier(
+                        digits,
+                        context=f"gateway:{tenant_id}:{device_id}:sim:{sim_number}:iccid",
+                    )
+                    if valid_iccid
                     else None
                 )
+
+                existing = (await db.execute(
+                    text("""
+                      SELECT id,phone_number,iccid_fingerprint,status
+                      FROM gateway_sims
+                      WHERE gateway_device_id=CAST(:device AS uuid)
+                        AND sim_number=:sim
+                      FOR UPDATE
+                    """),
+                    {"device": device_id, "sim": sim_number},
+                )).mappings().first()
+
+                identity_changed = bool(
+                    existing
+                    and (
+                        (
+                            existing["iccid_fingerprint"] is not None
+                            and iccid_fingerprint is not None
+                            and existing["iccid_fingerprint"] != iccid_fingerprint
+                        )
+                        or (
+                            existing["phone_number"] is not None
+                            and phone is not None
+                            and existing["phone_number"] != phone
+                        )
+                    )
+                )
+                keep_quarantine = bool(
+                    existing
+                    and existing["status"] in {"QUARANTINE", "DISABLED"}
+                )
+                sim_status = (
+                    "QUARANTINE"
+                    if identity_changed or keep_quarantine
+                    else "ACTIVE"
+                )
+
                 carrier = card.get("carrierName")
                 carrier = carrier.strip()[:80] if isinstance(carrier, str) and carrier.strip() else None
                 await db.execute(
                     text("""
                       INSERT INTO gateway_sims(
                         tenant_id,gateway_device_id,sim_number,slot_index,phone_number,
-                        carrier_name,iccid_last4,status,last_seen_at,updated_at
+                        carrier_name,iccid_last4,iccid_fingerprint,status,last_seen_at,updated_at
                       )
                       VALUES(
                         CAST(:tenant AS uuid),CAST(:device AS uuid),:sim,:slot,:phone,
-                        :carrier,:iccid,'ACTIVE',now(),now()
+                        :carrier,:iccid,:fingerprint,:status,now(),now()
                       )
                       ON CONFLICT(gateway_device_id,sim_number)
                       DO UPDATE SET
@@ -308,9 +357,12 @@ class GatewayDeviceRegistry:
                         phone_number=COALESCE(EXCLUDED.phone_number,gateway_sims.phone_number),
                         carrier_name=COALESCE(EXCLUDED.carrier_name,gateway_sims.carrier_name),
                         iccid_last4=COALESCE(EXCLUDED.iccid_last4,gateway_sims.iccid_last4),
+                        iccid_fingerprint=COALESCE(EXCLUDED.iccid_fingerprint,gateway_sims.iccid_fingerprint),
                         status=CASE
                           WHEN gateway_sims.status IN ('QUARANTINE','DISABLED')
-                          THEN gateway_sims.status
+                            THEN gateway_sims.status
+                          WHEN EXCLUDED.status='QUARANTINE'
+                            THEN 'QUARANTINE'
                           ELSE 'ACTIVE'
                         END,
                         last_seen_at=now(),updated_at=now()
@@ -323,8 +375,25 @@ class GatewayDeviceRegistry:
                         "phone": phone,
                         "carrier": carrier,
                         "iccid": iccid_last4,
+                        "fingerprint": iccid_fingerprint,
+                        "status": sim_status,
                     },
                 )
+
+                if identity_changed:
+                    await db.execute(
+                        text("""
+                          UPDATE number_pool
+                          SET status='QUARANTINE',verified_at=NULL
+                          WHERE gateway_sim_id=(
+                            SELECT id FROM gateway_sims
+                            WHERE gateway_device_id=CAST(:device AS uuid)
+                              AND sim_number=:sim
+                          )
+                        """),
+                        {"device": device_id, "sim": sim_number},
+                    )
+
             await db.execute(
                 text("""
                   UPDATE gateway_sims
