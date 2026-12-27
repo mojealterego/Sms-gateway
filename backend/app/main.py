@@ -1765,11 +1765,15 @@ async def _process_android_gateway_event(
                 error_code="ANDROID_SMS_MESSAGE_ID_INVALID",
             )
 
+        provider_event_id = str(envelope["id"])
+        should_emit_event = True
+        event_data: dict[str, Any]
         async with SessionLocal() as db:
             async with db.begin():
                 row = (await db.execute(
                     text("""
                       SELECT m.id,m.tenant_id,m.number_id,m.parts_count,m.agg_status,
+                             m.gateway_event_id,
                              n.gateway_sim_id,n.e164_number,n.carrier_id,
                              s.gateway_device_id,s.sms_cost_micropln
                       FROM sms_messages m
@@ -1795,57 +1799,72 @@ async def _process_android_gateway_event(
                         error_code="ANDROID_SMS_CORRELATION_NOT_READY",
                     )
 
-                provider_event_id = str(envelope["id"])
-                event_already_applied = False
-                if event_type in {"sms:delivered", "sms:failed", "sms:cancelled"}:
-                    event_already_applied = bool((await db.execute(
+                if event_type == "sms:sent":
+                    # One logical send event per message. A replay after a crash
+                    # must not enqueue a second customer webhook or re-bill.
+                    should_emit_event = row["gateway_event_id"] is None
+                    if should_emit_event:
+                        reported_parts = payload.get("partsCount", int(row["parts_count"]))
+                        try:
+                            reported_parts = int(reported_parts)
+                        except (TypeError, ValueError) as exc:
+                            raise AndroidWebhookError(
+                                "Android sent event has an invalid partsCount",
+                                http_status=422,
+                                error_code="ANDROID_PARTS_COUNT_INVALID",
+                            ) from exc
+                        if reported_parts == -1:
+                            reported_parts = int(row["parts_count"])
+                        if reported_parts != int(row["parts_count"]) or not 1 <= reported_parts <= 10:
+                            raise AndroidWebhookError(
+                                "Android partsCount does not match the queued SMS segmentation",
+                                http_status=409,
+                                error_code="ANDROID_PARTS_COUNT_MISMATCH",
+                            )
+
+                        await db.execute(
+                            text("""
+                              UPDATE sms_messages
+                              SET gateway_event_id=:event_id
+                              WHERE id=CAST(:message AS uuid)
+                                AND gateway_event_id IS NULL
+                            """),
+                            {
+                                "event_id": provider_event_id,
+                                "message": normalized_message_id,
+                            },
+                        )
+                        for part_seq in range(1, reported_parts + 1):
+                            await db.execute(
+                                text("""
+                                  INSERT INTO sms_parts_dlr(
+                                    message_id,part_seq,carrier_id,dlr_state
+                                  )
+                                  VALUES(
+                                    CAST(:message AS uuid),:part,:carrier,'ENROUTE'
+                                  )
+                                  ON CONFLICT(message_id,part_seq) DO NOTHING
+                                """),
+                                {
+                                    "message": normalized_message_id,
+                                    "part": part_seq,
+                                    "carrier": row["carrier_id"],
+                                },
+                            )
+
+                elif event_type in {"sms:delivered", "sms:failed", "sms:cancelled"}:
+                    already_applied = bool((await db.execute(
                         text("""
-                          SELECT 1 FROM sms_parts_dlr
+                          SELECT 1
+                          FROM sms_parts_dlr
                           WHERE gateway_event_id=:event_id
                           LIMIT 1
                         """),
                         {"event_id": provider_event_id},
                     )).scalar_one_or_none())
+                    should_emit_event = not already_applied
 
-                if event_type == "sms:sent":
-                    reported_parts = payload.get("partsCount", int(row["parts_count"]))
-                    try:
-                        reported_parts = int(reported_parts)
-                    except (TypeError, ValueError) as exc:
-                        raise AndroidWebhookError(
-                            "Android sent event has an invalid partsCount",
-                            http_status=422,
-                            error_code="ANDROID_PARTS_COUNT_INVALID",
-                        ) from exc
-                    if reported_parts == -1:
-                        reported_parts = int(row["parts_count"])
-                    if reported_parts != int(row["parts_count"]) or not 1 <= reported_parts <= 10:
-                        raise AndroidWebhookError(
-                            "Android partsCount does not match the queued SMS segmentation",
-                            http_status=409,
-                            error_code="ANDROID_PARTS_COUNT_MISMATCH",
-                        )
-
-                    for part_seq in range(1, reported_parts + 1):
-                        await db.execute(
-                            text("""
-                              INSERT INTO sms_parts_dlr(
-                                message_id,part_seq,carrier_id,dlr_state
-                              )
-                              VALUES(
-                                CAST(:message AS uuid),:part,:carrier,'ENROUTE'
-                              )
-                              ON CONFLICT(message_id,part_seq) DO NOTHING
-                            """),
-                            {
-                                "message": normalized_message_id,
-                                "part": part_seq,
-                                "carrier": row["carrier_id"],
-                            },
-                        )
-
-                elif event_type == "sms:delivered":
-                    if not event_already_applied:
+                    if should_emit_event:
                         pending_part = (await db.execute(
                             text("""
                               SELECT id
@@ -1858,21 +1877,24 @@ async def _process_android_gateway_event(
                             """),
                             {"message": normalized_message_id},
                         )).scalar_one_or_none()
+                        part_count = int((await db.execute(
+                            text("""
+                              SELECT COUNT(*) FROM sms_parts_dlr
+                              WHERE message_id=CAST(:message AS uuid)
+                            """),
+                            {"message": normalized_message_id},
+                        )).scalar_one())
+                        if part_count == 0:
+                            raise AndroidWebhookError(
+                                "Android delivery report arrived before sent correlation",
+                                http_status=503,
+                                error_code="ANDROID_DLR_PARTS_NOT_READY",
+                            )
                         if pending_part is None:
-                            part_count = (await db.execute(
-                                text("""
-                                  SELECT COUNT(*) FROM sms_parts_dlr
-                                  WHERE message_id=CAST(:message AS uuid)
-                                """),
-                                {"message": normalized_message_id},
-                            )).scalar_one()
-                            if int(part_count) == 0:
-                                raise AndroidWebhookError(
-                                    "Android delivery report arrived before sent correlation",
-                                    http_status=503,
-                                    error_code="ANDROID_DLR_PARTS_NOT_READY",
-                                )
-                        else:
+                            # All parts have a terminal state. Treat a late
+                            # report as an idempotent no-op, never as success.
+                            should_emit_event = False
+                        elif event_type == "sms:delivered":
                             await db.execute(
                                 text("""
                                   UPDATE sms_parts_dlr
@@ -1883,35 +1905,7 @@ async def _process_android_gateway_event(
                                 """),
                                 {"id": pending_part, "event_id": provider_event_id},
                             )
-
-                else:
-                    if not event_already_applied:
-                        pending_part = (await db.execute(
-                            text("""
-                              SELECT id
-                              FROM sms_parts_dlr
-                              WHERE message_id=CAST(:message AS uuid)
-                                AND dlr_state IN ('QUEUED','SENT','ENROUTE')
-                              ORDER BY part_seq
-                              LIMIT 1
-                              FOR UPDATE
-                            """),
-                            {"message": normalized_message_id},
-                        )).scalar_one_or_none()
-                        part_count = (await db.execute(
-                            text("""
-                              SELECT COUNT(*) FROM sms_parts_dlr
-                              WHERE message_id=CAST(:message AS uuid)
-                            """),
-                            {"message": normalized_message_id},
-                        )).scalar_one()
-                        if int(part_count) == 0:
-                            raise AndroidWebhookError(
-                                "Android failure report arrived before sent correlation",
-                                http_status=503,
-                                error_code="ANDROID_DLR_PARTS_NOT_READY",
-                            )
-                        if pending_part is not None:
+                        else:
                             await db.execute(
                                 text("""
                                   UPDATE sms_parts_dlr
@@ -1967,28 +1961,30 @@ async def _process_android_gateway_event(
                     "parts_count": len(part_states),
                     "delivered_parts": sum(1 for state in part_states if state == "DELIVRD"),
                 }
-                await enqueue_sms_webhook(
-                    db,
-                    normalized_message_id,
-                    event_type.replace(":", "."),
-                    event_data,
-                )
-                if event_type == "sms:sent":
-                    await gateway_cost_ledger.record_android_sms(
+                if should_emit_event:
+                    await enqueue_sms_webhook(
                         db,
-                        tenant_id=tenant_id,
-                        device_id=device_id,
-                        sim_id=str(row["gateway_sim_id"]),
-                        number_id=str(row["number_id"]),
-                        message_id=normalized_message_id,
-                        segment_count=int(row["parts_count"]),
-                        sms_cost_micropln=int(row["sms_cost_micropln"]),
+                        normalized_message_id,
+                        event_type.replace(":", "."),
+                        event_data,
                     )
+                    if event_type == "sms:sent":
+                        await gateway_cost_ledger.record_android_sms(
+                            db,
+                            tenant_id=tenant_id,
+                            device_id=device_id,
+                            sim_id=str(row["gateway_sim_id"]),
+                            number_id=str(row["number_id"]),
+                            message_id=normalized_message_id,
+                            segment_count=int(row["parts_count"]),
+                            sms_cost_micropln=int(row["sms_cost_micropln"]),
+                        )
 
-        await publish_ws_best_effort(
-            tenant_id,
-            {"type": "sms.status", **event_data},
-        )
+        if should_emit_event:
+            await publish_ws_best_effort(
+                tenant_id,
+                {"type": "sms.status", **event_data},
+            )
         return
 
     raise AndroidWebhookError(
