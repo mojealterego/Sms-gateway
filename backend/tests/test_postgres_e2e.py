@@ -6,10 +6,17 @@ TEST_DATABASE_URL=postgresql+asyncpg://.../sms_gateway_test pytest -m postgres_e
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import hmac
+import json
 import os
+import time
 import uuid
-from urllib.parse import urlsplit
 from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+from pydantic import SecretStr
 
 import pytest
 import pytest_asyncio
@@ -17,6 +24,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.android_webhook_receiver import AndroidWebhookError, AndroidWebhookReceiver
+from app.android_gateway import android_webhook_id
+
+TEST_WEBHOOK_SIGNING_KEY = "postgres-e2e-signing-key-with-32-bytes-minimum"
 
 
 pytestmark = pytest.mark.postgres_e2e
@@ -53,7 +63,15 @@ async def pg(monkeypatch):
     await engine.dispose()
 
 
-async def _seed_android_gateway(sessions):
+async def _seed_android_gateway(sessions, monkeypatch):
+    from app.gateway_crypto import encrypt_device_secret, settings as gateway_settings
+
+    encryption_key = base64.urlsafe_b64encode(b"e" * 32).decode("ascii")
+    monkeypatch.setattr(
+        gateway_settings,
+        "android_gateway_credentials_encryption_key",
+        SecretStr(encryption_key),
+    )
     tenant_id = str(uuid.uuid4())
     device_id = str(uuid.uuid4())
     sim_id = str(uuid.uuid4())
@@ -76,7 +94,14 @@ async def _seed_android_gateway(sessions):
                 )
             """), {
                 "id": device_id, "tenant": tenant_id,
-                "password": b"test-ciphertext", "signing": b"test-ciphertext",
+                "password": encrypt_device_secret(
+                    "postgres-e2e-basic-auth-password",
+                    context=f"gateway:{tenant_id}:{device_id}:basic-auth",
+                ),
+                "signing": encrypt_device_secret(
+                    TEST_WEBHOOK_SIGNING_KEY,
+                    context=f"gateway:{tenant_id}:{device_id}:webhook-hmac",
+                ),
             })
             await db.execute(text("""
                 INSERT INTO gateway_sims(
@@ -108,7 +133,7 @@ async def _seed_android_gateway(sessions):
 
 @pytest.mark.asyncio
 async def test_postgres_concurrent_webhook_claim_and_attempt_fencing(pg):
-    seeded = await _seed_android_gateway(pg)
+    seeded = await _seed_android_gateway(pg, monkeypatch)
     receiver = AndroidWebhookReceiver()
     event_id = "concurrent-" + str(uuid.uuid4())
     results = await asyncio.gather(
@@ -173,7 +198,7 @@ async def test_postgres_concurrent_webhook_claim_and_attempt_fencing(pg):
 async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatch):
     from app import main, sms_queue
 
-    seeded = await _seed_android_gateway(pg)
+    seeded = await _seed_android_gateway(pg, monkeypatch)
     monkeypatch.setattr(main, "publish_ws_best_effort", _noop)
     monkeypatch.setattr(sms_queue.ws_manager, "publish", _noop)
 
@@ -186,20 +211,19 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
 
     mt_message_id = str(uuid.uuid4())
     idempotency_key = "postgres-e2e-" + str(uuid.uuid4())
-    # Inbound MO is handled by the same domain event processor used by the webhook route.
-    await main._process_android_gateway_event(
-        seeded["tenant_id"],
-        seeded["device_id"],
+    # Exercise the authenticated webhook receiver, signature verification,
+    # inbox claim/finalization, and the production MO event processor.
+    receiver = AndroidWebhookReceiver()
+    await _deliver_signed_android_event(
+        receiver,
+        seeded,
+        main._process_android_gateway_event,
+        "sms:received",
         {
-            "id": "mo-" + str(uuid.uuid4()),
-            "event": "sms:received",
-            "deviceId": "provider-e2e",
-            "payload": {
-                "sender": "+48500999888",
-                "recipient": "+48500100200",
-                "message": {"text": "Czy otrzymam potwierdzenie?"},
-                "simNumber": 1,
-            },
+            "sender": "+48500999888",
+            "recipient": "+48500100200",
+            "message": {"text": "Czy otrzymam potwierdzenie?"},
+            "simNumber": 1,
         },
     )
 
@@ -280,26 +304,27 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
     assert state["provider_message_id"] == "provider-" + mt_message_id
 
     # Provider sent event creates segment correlation; delivered event finalizes it.
-    await main._process_android_gateway_event(
-        seeded["tenant_id"], seeded["device_id"],
-        {
-            "id": "sent-" + str(uuid.uuid4()), "event": "sms:sent",
-            "deviceId": "provider-e2e",
-            "payload": {"messageId": mt_message_id, "partsCount": 1},
-        },
+    await _deliver_signed_android_event(
+        receiver,
+        seeded,
+        main._process_android_gateway_event,
+        "sms:sent",
+        {"messageId": mt_message_id, "partsCount": 1},
     )
-    await main._process_android_gateway_event(
-        seeded["tenant_id"], seeded["device_id"],
-        {
-            "id": "dlr-" + str(uuid.uuid4()), "event": "sms:delivered",
-            "deviceId": "provider-e2e",
-            "payload": {"messageId": mt_message_id},
-        },
+    await _deliver_signed_android_event(
+        receiver,
+        seeded,
+        main._process_android_gateway_event,
+        "sms:delivered",
+        {"messageId": mt_message_id},
     )
 
     async with pg() as db:
         final = (await db.execute(text("""
-            SELECT m.agg_status,p.dlr_state,p.done_at,o.status
+            SELECT m.agg_status,p.dlr_state,p.done_at,o.status,
+                   (SELECT COUNT(*) FROM gateway_webhook_events
+                    WHERE gateway_device_id=CAST(:device AS uuid)
+                      AND processing_status='PROCESSED') AS processed_webhooks
             FROM sms_messages m
             JOIN sms_parts_dlr p ON p.message_id=m.id
             JOIN sms_outbound_outbox o ON o.message_id=m.id
@@ -309,6 +334,37 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
     assert final["dlr_state"] == "DELIVRD"
     assert final["done_at"] is not None
     assert final["status"] == "SUBMITTED"
+    assert final["processed_webhooks"] == 3
+
+
+async def _deliver_signed_android_event(
+    receiver,
+    seeded,
+    process_event,
+    event_type: str,
+    payload: dict,
+):
+    envelope = {
+        "id": f"postgres-e2e-{uuid.uuid4()}",
+        "webhookId": android_webhook_id(seeded["device_id"], event_type),
+        "deviceId": "provider-e2e",
+        "event": event_type,
+        "payload": payload,
+    }
+    raw_body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    timestamp = str(int(time.time()))
+    signature = hmac.new(
+        TEST_WEBHOOK_SIGNING_KEY.encode("utf-8"),
+        raw_body + timestamp.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    return await receiver.handle(
+        device_id=seeded["device_id"],
+        raw_body=raw_body,
+        signature=signature,
+        timestamp=timestamp,
+        process_event=process_event,
+    )
 
 
 async def _wait_for_submitted_sms(sessions, message_id: str, *, timeout_seconds: float):
