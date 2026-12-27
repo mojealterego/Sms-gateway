@@ -1615,6 +1615,18 @@ async def _process_android_gateway_event(
                         error_code="ANDROID_SMS_CORRELATION_NOT_READY",
                     )
 
+                provider_event_id = str(envelope["id"])
+                event_already_applied = False
+                if event_type in {"sms:delivered", "sms:failed", "sms:cancelled"}:
+                    event_already_applied = bool((await db.execute(
+                        text("""
+                          SELECT 1 FROM sms_parts_dlr
+                          WHERE gateway_event_id=:event_id
+                          LIMIT 1
+                        """),
+                        {"event_id": provider_event_id},
+                    )).scalar_one_or_none())
+
                 if event_type == "sms:sent":
                     reported_parts = payload.get("partsCount", int(row["parts_count"]))
                     try:
@@ -1651,19 +1663,59 @@ async def _process_android_gateway_event(
                         )
 
                 elif event_type == "sms:delivered":
-                    pending_part = (await db.execute(
-                        text("""
-                          SELECT id
-                          FROM sms_parts_dlr
-                          WHERE message_id=CAST(:message AS uuid)
-                            AND dlr_state IN ('QUEUED','SENT','ENROUTE')
-                          ORDER BY part_seq
-                          LIMIT 1
-                          FOR UPDATE SKIP LOCKED
-                        """),
-                        {"message": normalized_message_id},
-                    )).scalar_one_or_none()
-                    if pending_part is None:
+                    if not event_already_applied:
+                        pending_part = (await db.execute(
+                            text("""
+                              SELECT id
+                              FROM sms_parts_dlr
+                              WHERE message_id=CAST(:message AS uuid)
+                                AND dlr_state IN ('QUEUED','SENT','ENROUTE')
+                              ORDER BY part_seq
+                              LIMIT 1
+                              FOR UPDATE
+                            """),
+                            {"message": normalized_message_id},
+                        )).scalar_one_or_none()
+                        if pending_part is None:
+                            part_count = (await db.execute(
+                                text("""
+                                  SELECT COUNT(*) FROM sms_parts_dlr
+                                  WHERE message_id=CAST(:message AS uuid)
+                                """),
+                                {"message": normalized_message_id},
+                            )).scalar_one()
+                            if int(part_count) == 0:
+                                raise AndroidWebhookError(
+                                    "Android delivery report arrived before sent correlation",
+                                    http_status=503,
+                                    error_code="ANDROID_DLR_PARTS_NOT_READY",
+                                )
+                        else:
+                            await db.execute(
+                                text("""
+                                  UPDATE sms_parts_dlr
+                                  SET dlr_state='DELIVRD',
+                                      gateway_event_id=:event_id,
+                                      done_at=COALESCE(done_at,now())
+                                  WHERE id=:id
+                                """),
+                                {"id": pending_part, "event_id": provider_event_id},
+                            )
+
+                else:
+                    if not event_already_applied:
+                        pending_part = (await db.execute(
+                            text("""
+                              SELECT id
+                              FROM sms_parts_dlr
+                              WHERE message_id=CAST(:message AS uuid)
+                                AND dlr_state IN ('QUEUED','SENT','ENROUTE')
+                              ORDER BY part_seq
+                              LIMIT 1
+                              FOR UPDATE
+                            """),
+                            {"message": normalized_message_id},
+                        )).scalar_one_or_none()
                         part_count = (await db.execute(
                             text("""
                               SELECT COUNT(*) FROM sms_parts_dlr
@@ -1673,43 +1725,29 @@ async def _process_android_gateway_event(
                         )).scalar_one()
                         if int(part_count) == 0:
                             raise AndroidWebhookError(
-                                "Android delivery report arrived before sent correlation",
+                                "Android failure report arrived before sent correlation",
                                 http_status=503,
                                 error_code="ANDROID_DLR_PARTS_NOT_READY",
                             )
-                    else:
-                        await db.execute(
-                            text("""
-                              UPDATE sms_parts_dlr
-                              SET dlr_state='DELIVRD',done_at=COALESCE(done_at,now())
-                              WHERE id=:id
-                            """),
-                            {"id": pending_part},
-                        )
-
-                else:
-                    await db.execute(
-                        text("""
-                          UPDATE sms_parts_dlr
-                          SET dlr_state='UNDELIV',done_at=COALESCE(done_at,now())
-                          WHERE message_id=CAST(:message AS uuid)
-                            AND dlr_state IN ('QUEUED','SENT','ENROUTE')
-                        """),
-                        {"message": normalized_message_id},
-                    )
-                    part_count = (await db.execute(
-                        text("""
-                          SELECT COUNT(*) FROM sms_parts_dlr
-                          WHERE message_id=CAST(:message AS uuid)
-                        """),
-                        {"message": normalized_message_id},
-                    )).scalar_one()
-                    if int(part_count) == 0:
-                        raise AndroidWebhookError(
-                            "Android failure report arrived before sent correlation",
-                            http_status=503,
-                            error_code="ANDROID_DLR_PARTS_NOT_READY",
-                        )
+                        if pending_part is not None:
+                            await db.execute(
+                                text("""
+                                  UPDATE sms_parts_dlr
+                                  SET dlr_state='UNDELIV',
+                                      done_at=COALESCE(done_at,now())
+                                  WHERE message_id=CAST(:message AS uuid)
+                                    AND dlr_state IN ('QUEUED','SENT','ENROUTE')
+                                """),
+                                {"message": normalized_message_id},
+                            )
+                            await db.execute(
+                                text("""
+                                  UPDATE sms_parts_dlr
+                                  SET gateway_event_id=:event_id
+                                  WHERE id=:id
+                                """),
+                                {"id": pending_part, "event_id": provider_event_id},
+                            )
 
                 part_states = (await db.execute(
                     text("""
