@@ -31,7 +31,7 @@ from .jasmin_mo import JasminMoError,parse_native_mo
 from .logging_security import QuerySecretRedactionFilter
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
-from .schemas import (ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewaySimOut,GatewaySimPricingRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
+from .schemas import (ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewayDeviceStatusRequest,GatewaySimOut,GatewaySimPricingRequest,GatewaySimStatusRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
 from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_sip_digest_ha1,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
 from .sms_utils import calculate_segments,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
@@ -661,6 +661,110 @@ async def list_gateway_sims(
     return [GatewaySimOut.model_validate(row) for row in rows]
 
 
+@app.patch("/v1/gateways/devices/{device_id}/status")
+async def update_gateway_device_status(
+    device_id:uuid.UUID,
+    payload:GatewayDeviceStatusRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    async with db.begin():
+        current=(await db.execute(text("""
+          SELECT id,status
+          FROM gateway_devices
+          WHERE id=CAST(:device AS uuid)
+            AND tenant_id=CAST(:tenant AS uuid)
+          FOR UPDATE
+        """),{"device":str(device_id),"tenant":tenant})).mappings().first()
+        if current is None:
+            raise HTTPException(404,"Android device was not found")
+        await db.execute(text("""
+          UPDATE gateway_devices
+          SET status=:status,
+              last_error_code=CASE
+                WHEN :status='PENDING' THEN 'MANUAL_REVALIDATION_REQUIRED'
+                ELSE 'MANUALLY_QUARANTINED'
+              END,
+              updated_at=now()
+          WHERE id=CAST(:device AS uuid)
+        """),{"device":str(device_id),"status":payload.status})
+        if payload.status in {"QUARANTINE","DISABLED"}:
+            sim_status="QUARANTINE" if payload.status=="QUARANTINE" else "DISABLED"
+            await db.execute(text("""
+              UPDATE gateway_sims
+              SET status=:sim_status,updated_at=now()
+              WHERE gateway_device_id=CAST(:device AS uuid)
+            """),{"device":str(device_id),"sim_status":sim_status})
+            await db.execute(text("""
+              UPDATE number_pool
+              SET status='QUARANTINE'
+              WHERE gateway_sim_id IN (
+                SELECT id FROM gateway_sims
+                WHERE gateway_device_id=CAST(:device AS uuid)
+              )
+            """),{"device":str(device_id)})
+    await publish_ws_best_effort(
+        tenant,
+        {
+            "type":"gateway.device_status",
+            "device_id":str(device_id),
+            "status":payload.status,
+        },
+    )
+    return {"id":str(device_id),"status":payload.status}
+
+
+@app.patch("/v1/gateways/sims/{sim_id}/status")
+async def update_gateway_sim_status(
+    sim_id:uuid.UUID,
+    payload:GatewaySimStatusRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    async with db.begin():
+        current=(await db.execute(text("""
+          SELECT s.id,s.status AS sim_status,d.status AS device_status,
+                 n.id AS number_id,n.status AS number_status,n.verified_at
+          FROM gateway_sims s
+          JOIN gateway_devices d ON d.id=s.gateway_device_id
+          LEFT JOIN number_pool n ON n.gateway_sim_id=s.id
+          WHERE s.id=CAST(:sim AS uuid)
+            AND s.tenant_id=CAST(:tenant AS uuid)
+            AND d.tenant_id=CAST(:tenant AS uuid)
+          FOR UPDATE OF s,d
+        """),{"sim":str(sim_id),"tenant":tenant})).mappings().first()
+        if current is None:
+            raise HTTPException(404,"Android SIM was not found")
+        if payload.status=="ACTIVE":
+            if current["device_status"]!="ONLINE":
+                raise HTTPException(409,"The Android device must be ONLINE before SIM activation")
+            if current["number_id"] is not None and current["verified_at"] is None:
+                raise HTTPException(409,"The mapped E.164 number must be re-verified after SIM changes")
+            if current["number_status"]=="DISABLED":
+                raise HTTPException(409,"The mapped number is DISABLED")
+        await db.execute(text("""
+          UPDATE gateway_sims
+          SET status=:status,updated_at=now()
+          WHERE id=CAST(:sim AS uuid)
+        """),{"sim":str(sim_id),"status":payload.status})
+        if payload.status in {"QUARANTINE","DISABLED","OFFLINE"}:
+            await db.execute(text("""
+              UPDATE number_pool
+              SET status='QUARANTINE'
+              WHERE gateway_sim_id=CAST(:sim AS uuid)
+                AND status<>'DISABLED'
+            """),{"sim":str(sim_id)})
+    await publish_ws_best_effort(
+        tenant,
+        {
+            "type":"gateway.sim_status",
+            "sim_id":str(sim_id),
+            "status":payload.status,
+        },
+    )
+    return {"id":str(sim_id),"status":payload.status}
+
+
 @app.patch("/v1/gateways/sims/{sim_id}/pricing")
 async def update_gateway_sim_pricing(
     sim_id:uuid.UUID,
@@ -915,15 +1019,21 @@ async def update_number_status(
 ):
     async with db.begin():
         current=(await db.execute(text("""
-          SELECT verified_at,status
-          FROM number_pool
-          WHERE id=:number_id AND tenant_id=CAST(:tenant AS uuid)
-          FOR UPDATE
+          SELECT n.verified_at,n.status,n.sms_transport,
+                 s.status AS sim_status,d.status AS device_status
+          FROM number_pool n
+          LEFT JOIN gateway_sims s ON s.id=n.gateway_sim_id
+          LEFT JOIN gateway_devices d ON d.id=s.gateway_device_id
+          WHERE n.id=:number_id AND n.tenant_id=CAST(:tenant AS uuid)
+          FOR UPDATE OF n
         """),{"number_id":str(number_id),"tenant":tenant})).mappings().first()
         if not current:
             raise HTTPException(404,"Number not found")
         if payload.status=="ACTIVE" and current["verified_at"] is None:
             raise HTTPException(409,"A number cannot be activated before operator ownership verification")
+        if payload.status=="ACTIVE" and current["sms_transport"]=="ANDROID":
+            if current["sim_status"]!="ACTIVE" or current["device_status"]!="ONLINE":
+                raise HTTPException(409,"The mapped Android SIM and device must be ACTIVE/ONLINE before number activation")
         await db.execute(text("""
           UPDATE number_pool
           SET status=:status
