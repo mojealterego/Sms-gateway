@@ -402,3 +402,132 @@ async def _wait_for_submitted_sms(sessions, message_id: str, *, timeout_seconds:
 
 async def _noop(*args, **kwargs):
     return None
+
+
+@pytest.mark.asyncio
+async def test_postgres_duplicate_rabbitmq_delivery_submits_android_sms_once(pg, monkeypatch):
+    """Two real RabbitMQ deliveries for one message must cause one provider call."""
+    from app import sms_queue
+
+    seeded = await _seed_android_gateway(pg, monkeypatch)
+    message_id = str(uuid.uuid4())
+    idempotency_key = "duplicate-rabbitmq-" + str(uuid.uuid4())
+    thread_id = str(uuid.uuid4())
+
+    async with pg() as db:
+        async with db.begin():
+            await db.execute(text("""
+                INSERT INTO api_idempotency(
+                    tenant_id,idempotency_key,request_hash,response_json,status
+                ) VALUES(
+                    CAST(:tenant AS uuid),:key,:hash,'{"seeded":true}'::jsonb,'COMPLETED'
+                )
+            """), {
+                "tenant": seeded["tenant_id"],
+                "key": idempotency_key,
+                "hash": hashlib.sha256(idempotency_key.encode()).hexdigest(),
+            })
+            await db.execute(text("""
+                INSERT INTO sms_messages(
+                    id,tenant_id,thread_id,direction,number_id,remote_e164,
+                    body,encoding,parts_count,agg_status
+                ) VALUES(
+                    CAST(:id AS uuid),CAST(:tenant AS uuid),CAST(:thread AS uuid),
+                    'MT',CAST(:number AS uuid),'+48500999888',
+                    'Test odporności na duplikaty','GSM7',1,'QUEUED'
+                )
+            """), {
+                "id": message_id,
+                "tenant": seeded["tenant_id"],
+                "thread": thread_id,
+                "number": seeded["number_id"],
+            })
+            await db.execute(text("""
+                INSERT INTO sms_outbound_outbox(
+                    message_id,tenant_id,idempotency_key,status
+                ) VALUES(
+                    CAST(:message AS uuid),CAST(:tenant AS uuid),:key,'PUBLISHED'
+                )
+            """), {
+                "message": message_id,
+                "tenant": seeded["tenant_id"],
+                "key": idempotency_key,
+            })
+
+    monkeypatch.setattr(
+        sms_queue.settings,
+        "rabbitmq_url",
+        "amqp://guest:guest@127.0.0.1:5673/",
+    )
+    monkeypatch.setattr(sms_queue.ws_manager, "publish", _noop)
+
+    provider_calls = []
+
+    async def fake_android_submit(job, *, message_id):
+        provider_calls.append(message_id)
+        await asyncio.sleep(0.1)
+        return SimpleNamespace(provider_message_id="provider-" + message_id)
+
+    monkeypatch.setattr(
+        sms_queue.sms_transport_router,
+        "submit_android_sms",
+        fake_android_submit,
+    )
+
+    deliveries = 0
+    both_deliveries_processed = asyncio.Event()
+    original_process_sms_job = sms_queue.process_sms_job
+
+    async def observe_delivery(delivered_message_id):
+        nonlocal deliveries
+        await original_process_sms_job(delivered_message_id)
+        deliveries += 1
+        if deliveries == 2:
+            both_deliveries_processed.set()
+
+    monkeypatch.setattr(sms_queue, "process_sms_job", observe_delivery)
+
+    stop = asyncio.Event()
+    worker_task = None
+    try:
+        # Purge only the isolated integration queues so repeated test runs are
+        # independent of messages left by an interrupted prior run.
+        await sms_queue.queue_broker.connect()
+        main_queue = await sms_queue.queue_broker.consumer_channel.get_queue(
+            sms_queue.SMS_QUEUE_NAME
+        )
+        dead_letter_queue = await sms_queue.queue_broker.consumer_channel.get_queue(
+            sms_queue.SMS_DLQ_NAME
+        )
+        await main_queue.purge()
+        await dead_letter_queue.purge()
+
+        # Publish the same persistent message reference twice through the real
+        # publisher. The worker must serialize the DB claim and submit once.
+        await sms_queue.queue_broker.publish_sms_job(message_id)
+        await sms_queue.queue_broker.publish_sms_job(message_id)
+        worker_task = asyncio.create_task(sms_queue.run_sms_outbound_worker(stop))
+        await asyncio.wait_for(both_deliveries_processed.wait(), timeout=20)
+        stop.set()
+        await asyncio.wait_for(worker_task, timeout=5)
+    finally:
+        stop.set()
+        if worker_task is not None and not worker_task.done():
+            worker_task.cancel()
+            await asyncio.gather(worker_task, return_exceptions=True)
+        await sms_queue.queue_broker.close()
+
+    async with pg() as db:
+        final = (await db.execute(text("""
+            SELECT o.status,o.attempts,m.agg_status,m.provider_message_id
+            FROM sms_outbound_outbox o
+            JOIN sms_messages m ON m.id=o.message_id
+            WHERE o.message_id=CAST(:message AS uuid)
+        """), {"message": message_id})).mappings().one()
+
+    assert deliveries == 2
+    assert provider_calls == [message_id]
+    assert final["status"] == "SUBMITTED"
+    assert final["attempts"] == 1
+    assert final["agg_status"] == "ENROUTE"
+    assert final["provider_message_id"] == "provider-" + message_id
