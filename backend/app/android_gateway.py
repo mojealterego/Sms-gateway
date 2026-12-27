@@ -154,6 +154,8 @@ class AndroidGatewayProvider:
         )
         if not credentials.username or not credentials.password:
             raise ValueError("Android gateway Basic Auth credentials are required")
+        if credentials.provider_device_id is not None and not 1 <= len(credentials.provider_device_id) <= 21:
+            raise ValueError("Android provider device id must contain 1-21 characters")
         self.timeout_seconds = timeout_seconds or settings.android_gateway_http_timeout_seconds
         self.transport = transport
         self.verify_tls: bool | str = settings.android_gateway_ca_bundle or True
