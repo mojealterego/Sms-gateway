@@ -144,6 +144,7 @@ class AndroidGatewayProvider:
             raise ValueError("Android gateway Basic Auth credentials are required")
         self.timeout_seconds = timeout_seconds or settings.android_gateway_http_timeout_seconds
         self.transport = transport
+        self.verify_tls: bool | str = settings.android_gateway_ca_bundle or True
         self._auth = httpx.BasicAuth(credentials.username, credentials.password)
 
     def _url(self, path: str) -> str:
@@ -166,6 +167,7 @@ class AndroidGatewayProvider:
                 follow_redirects=False,
                 transport=self.transport,
                 trust_env=False,
+                verify=self.verify_tls,
             ) as client:
                 response = await client.request(
                     method,
