@@ -1517,7 +1517,7 @@ async def _process_android_gateway_event(
         return
 
     if event_type in {"sms:sent", "sms:delivered", "sms:failed", "sms:cancelled"}:
-        message_id = payload.get("messageId") or payload.get("id")
+        message_id = payload.get("messageId")
         if not isinstance(message_id, str):
             raise AndroidWebhookError(
                 "Android SMS event has no message identifier",
@@ -1539,20 +1539,13 @@ async def _process_android_gateway_event(
                 error_code="ANDROID_SMS_MESSAGE_ID_INVALID",
             )
 
-        status_map = {
-            "sms:sent": "SENT",
-            "sms:delivered": "DELIVRD",
-            "sms:failed": "FAILED",
-            "sms:cancelled": "FAILED",
-        }
-        next_status = status_map[event_type]
         async with SessionLocal() as db:
             async with db.begin():
                 row = (await db.execute(
                     text("""
                       SELECT m.id,m.tenant_id,m.number_id,m.parts_count,m.agg_status,
-                             n.gateway_sim_id,n.e164_number,s.gateway_device_id,
-                             s.sms_cost_micropln
+                             n.gateway_sim_id,n.e164_number,n.carrier_id,
+                             s.gateway_device_id,s.sms_cost_micropln
                       FROM sms_messages m
                       JOIN number_pool n ON n.id=m.number_id
                       JOIN gateway_sims s ON s.id=n.gateway_sim_id
@@ -1576,22 +1569,118 @@ async def _process_android_gateway_event(
                         error_code="ANDROID_SMS_CORRELATION_NOT_READY",
                     )
 
-                current = row["agg_status"]
                 if event_type == "sms:sent":
-                    allowed = {"QUEUED", "ENROUTE", "UNKNOWN"}
-                    aggregate = "SENT" if current in allowed else current
-                elif event_type == "sms:delivered":
-                    aggregate = "FAILED" if current == "FAILED" else "DELIVRD"
-                else:
-                    aggregate = "DELIVRD" if current == "DELIVRD" else "FAILED"
+                    reported_parts = payload.get("partsCount", int(row["parts_count"]))
+                    try:
+                        reported_parts = int(reported_parts)
+                    except (TypeError, ValueError) as exc:
+                        raise AndroidWebhookError(
+                            "Android sent event has an invalid partsCount",
+                            http_status=422,
+                            error_code="ANDROID_PARTS_COUNT_INVALID",
+                        ) from exc
+                    if reported_parts != int(row["parts_count"]) or not 1 <= reported_parts <= 10:
+                        raise AndroidWebhookError(
+                            "Android partsCount does not match the queued SMS segmentation",
+                            http_status=409,
+                            error_code="ANDROID_PARTS_COUNT_MISMATCH",
+                        )
 
+                    for part_seq in range(1, reported_parts + 1):
+                        await db.execute(
+                            text("""
+                              INSERT INTO sms_parts_dlr(
+                                message_id,part_seq,carrier_id,dlr_state
+                              )
+                              VALUES(
+                                CAST(:message AS uuid),:part,:carrier,'ENROUTE'
+                              )
+                              ON CONFLICT(message_id,part_seq) DO NOTHING
+                            """),
+                            {
+                                "message": normalized_message_id,
+                                "part": part_seq,
+                                "carrier": row["carrier_id"],
+                            },
+                        )
+
+                elif event_type == "sms:delivered":
+                    pending_part = (await db.execute(
+                        text("""
+                          SELECT id
+                          FROM sms_parts_dlr
+                          WHERE message_id=CAST(:message AS uuid)
+                            AND dlr_state IN ('QUEUED','SENT','ENROUTE')
+                          ORDER BY part_seq
+                          LIMIT 1
+                          FOR UPDATE SKIP LOCKED
+                        """),
+                        {"message": normalized_message_id},
+                    )).scalar_one_or_none()
+                    if pending_part is None:
+                        part_count = (await db.execute(
+                            text("""
+                              SELECT COUNT(*) FROM sms_parts_dlr
+                              WHERE message_id=CAST(:message AS uuid)
+                            """),
+                            {"message": normalized_message_id},
+                        )).scalar_one()
+                        if int(part_count) == 0:
+                            raise AndroidWebhookError(
+                                "Android delivery report arrived before sent correlation",
+                                http_status=503,
+                                error_code="ANDROID_DLR_PARTS_NOT_READY",
+                            )
+                    else:
+                        await db.execute(
+                            text("""
+                              UPDATE sms_parts_dlr
+                              SET dlr_state='DELIVRD',done_at=COALESCE(done_at,now())
+                              WHERE id=:id
+                            """),
+                            {"id": pending_part},
+                        )
+
+                else:
+                    await db.execute(
+                        text("""
+                          UPDATE sms_parts_dlr
+                          SET dlr_state='UNDELIV',done_at=COALESCE(done_at,now())
+                          WHERE message_id=CAST(:message AS uuid)
+                            AND dlr_state IN ('QUEUED','SENT','ENROUTE')
+                        """),
+                        {"message": normalized_message_id},
+                    )
+                    part_count = (await db.execute(
+                        text("""
+                          SELECT COUNT(*) FROM sms_parts_dlr
+                          WHERE message_id=CAST(:message AS uuid)
+                        """),
+                        {"message": normalized_message_id},
+                    )).scalar_one()
+                    if int(part_count) == 0:
+                        raise AndroidWebhookError(
+                            "Android failure report arrived before sent correlation",
+                            http_status=503,
+                            error_code="ANDROID_DLR_PARTS_NOT_READY",
+                        )
+
+                part_states = (await db.execute(
+                    text("""
+                      SELECT dlr_state FROM sms_parts_dlr
+                      WHERE message_id=CAST(:message AS uuid)
+                      ORDER BY part_seq
+                    """),
+                    {"message": normalized_message_id},
+                )).scalars().all()
+                aggregate = aggregate_dlr_states(part_states)
                 await db.execute(
                     text("""
                       UPDATE sms_messages
                       SET agg_status=:status,
                           provider_message_id=COALESCE(provider_message_id,:provider_id),
                           finalized_at=CASE
-                            WHEN :status IN ('DELIVRD','FAILED')
+                            WHEN :status IN ('DELIVRD','PARTIAL','UNDELIV','EXPIRED','FAILED')
                             THEN COALESCE(finalized_at,now())
                             ELSE finalized_at
                           END
@@ -1609,6 +1698,8 @@ async def _process_android_gateway_event(
                     "provider_message_id": normalized_message_id,
                     "transport": "ANDROID",
                     "provider_event": event_type,
+                    "parts_count": len(part_states),
+                    "delivered_parts": sum(1 for state in part_states if state == "DELIVRD"),
                 }
                 await enqueue_sms_webhook(
                     db,
