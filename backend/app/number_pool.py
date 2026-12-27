@@ -32,6 +32,26 @@ _ELIGIBLE_SMS_SELECT = """
           + :parts_count
       ) <= n.daily_sms_cap
       AND (CAST(:exclude_id AS uuid) IS NULL OR n.id <> CAST(:exclude_id AS uuid))
+      AND (
+          n.sms_transport = 'SMPP'
+          OR (
+              n.sms_transport = 'ANDROID'
+              AND EXISTS (
+                  SELECT 1
+                  FROM gateway_sims gs
+                  JOIN gateway_devices gd ON gd.id=gs.gateway_device_id
+                  WHERE gs.id=n.gateway_sim_id
+                    AND gs.tenant_id=n.tenant_id
+                    AND gs.status='ACTIVE'
+                    AND gd.status='ONLINE'
+                    AND (
+                      CASE WHEN gs.last_reset_date < CURRENT_DATE
+                           THEN 0 ELSE gs.daily_sms_sent END
+                      + :parts_count
+                    ) <= gs.daily_sms_cap
+              )
+          )
+      )
 """
 
 
@@ -222,6 +242,26 @@ async def select_sender(
                            THEN 0 ELSE n.daily_sms_sent END
                       + :parts_count
                   ) <= n.daily_sms_cap
+                  AND (
+                      n.sms_transport = 'SMPP'
+                      OR (
+                          n.sms_transport = 'ANDROID'
+                          AND EXISTS (
+                              SELECT 1
+                              FROM gateway_sims gs
+                              JOIN gateway_devices gd ON gd.id=gs.gateway_device_id
+                              WHERE gs.id=n.gateway_sim_id
+                                AND gs.tenant_id=n.tenant_id
+                                AND gs.status='ACTIVE'
+                                AND gd.status='ONLINE'
+                                AND (
+                                  CASE WHEN gs.last_reset_date < CURRENT_DATE
+                                       THEN 0 ELSE gs.daily_sms_sent END
+                                  + :parts_count
+                                ) <= gs.daily_sms_cap
+                          )
+                      )
+                  )
                 FOR UPDATE OF r, n
             """),
             {
