@@ -140,7 +140,7 @@ async def _seed_android_gateway(sessions, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_postgres_concurrent_webhook_claim_and_attempt_fencing(pg):
+async def test_postgres_concurrent_webhook_claim_and_attempt_fencing(pg, monkeypatch):
     seeded = await _seed_android_gateway(pg, monkeypatch)
     receiver = AndroidWebhookReceiver()
     event_id = "concurrent-" + str(uuid.uuid4())
@@ -532,3 +532,147 @@ async def test_postgres_duplicate_rabbitmq_delivery_submits_android_sms_once(pg,
     assert final["attempts"] == 1
     assert final["agg_status"] == "ENROUTE"
     assert final["provider_message_id"] == "provider-" + message_id
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_rabbitmq_dead_letter_and_preclaim_retry(pg, monkeypatch):
+    """Malformed envelopes reach DLQ and pre-claim failures are safely redelivered."""
+    from app import sms_queue
+
+    seeded = await _seed_android_gateway(pg, monkeypatch)
+    message_id = str(uuid.uuid4())
+    idempotency_key = "rabbitmq-retry-" + str(uuid.uuid4())
+
+    async with pg() as db:
+        async with db.begin():
+            await db.execute(text("""
+                INSERT INTO api_idempotency(
+                    tenant_id,idempotency_key,request_hash,response_json,status
+                ) VALUES(
+                    CAST(:tenant AS uuid),:key,:hash,'{"seeded":true}'::jsonb,'COMPLETED'
+                )
+            """), {
+                "tenant": seeded["tenant_id"],
+                "key": idempotency_key,
+                "hash": hashlib.sha256(idempotency_key.encode()).hexdigest(),
+            })
+            await db.execute(text("""
+                INSERT INTO sms_messages(
+                    id,tenant_id,thread_id,direction,number_id,remote_e164,
+                    body,encoding,parts_count,agg_status
+                ) VALUES(
+                    CAST(:id AS uuid),CAST(:tenant AS uuid),CAST(:thread AS uuid),
+                    'MT',CAST(:number AS uuid),'+48500999888',
+                    'Test ponowienia po błędzie claimu','GSM7',1,'QUEUED'
+                )
+            """), {
+                "id": message_id,
+                "tenant": seeded["tenant_id"],
+                "thread": str(uuid.uuid4()),
+                "number": seeded["number_id"],
+            })
+            await db.execute(text("""
+                INSERT INTO sms_outbound_outbox(
+                    message_id,tenant_id,idempotency_key,status
+                ) VALUES(
+                    CAST(:message AS uuid),CAST(:tenant AS uuid),:key,'PUBLISHED'
+                )
+            """), {
+                "message": message_id,
+                "tenant": seeded["tenant_id"],
+                "key": idempotency_key,
+            })
+
+    monkeypatch.setattr(
+        sms_queue.settings,
+        "rabbitmq_url",
+        "amqp://guest:guest@127.0.0.1:5673/",
+    )
+    monkeypatch.setattr(sms_queue.ws_manager, "publish", _noop)
+
+    provider_calls = []
+
+    async def fake_android_submit(job, *, message_id):
+        provider_calls.append(message_id)
+        return SimpleNamespace(provider_message_id="provider-" + message_id)
+
+    monkeypatch.setattr(
+        sms_queue.sms_transport_router,
+        "submit_android_sms",
+        fake_android_submit,
+    )
+
+    claim_attempts = 0
+    original_claim = sms_queue._claim_sms_job
+
+    async def fail_before_first_claim_commit(candidate_id):
+        nonlocal claim_attempts
+        claim_attempts += 1
+        if claim_attempts == 1:
+            raise RuntimeError("simulated transient PostgreSQL failure before claim")
+        return await original_claim(candidate_id)
+
+    monkeypatch.setattr(
+        sms_queue,
+        "_claim_sms_job",
+        fail_before_first_claim_commit,
+    )
+
+    stop = asyncio.Event()
+    worker_task = None
+    dead_letter_task = None
+    dead_letter_body = None
+    try:
+        await sms_queue.queue_broker.connect()
+        main_queue = await sms_queue.queue_broker.consumer_channel.get_queue(
+            sms_queue.SMS_QUEUE_NAME
+        )
+        dead_letter_queue = await sms_queue.queue_broker.consumer_channel.get_queue(
+            sms_queue.SMS_DLQ_NAME
+        )
+        await main_queue.purge()
+        await dead_letter_queue.purge()
+
+        async def receive_one_dead_letter():
+            async with dead_letter_queue.iterator() as iterator:
+                message = await asyncio.wait_for(iterator.__anext__(), timeout=15)
+                body = message.body
+                await message.ack()
+                return body
+
+        dead_letter_task = asyncio.create_task(receive_one_dead_letter())
+        malformed_body = b'{"message_id":"not-a-uuid"}'
+        await sms_queue.queue_broker.publisher_channel.default_exchange.publish(
+            sms_queue.aio_pika.Message(
+                body=malformed_body,
+                content_type="application/json",
+                delivery_mode=sms_queue.aio_pika.DeliveryMode.PERSISTENT,
+            ),
+            routing_key=sms_queue.SMS_QUEUE_NAME,
+            mandatory=True,
+        )
+
+        worker_task = asyncio.create_task(sms_queue.run_sms_outbound_worker(stop))
+        dead_letter_body = await asyncio.wait_for(dead_letter_task, timeout=20)
+        await sms_queue.queue_broker.publish_sms_job(message_id)
+        state = await _wait_for_submitted_sms(
+            pg,
+            message_id,
+            timeout_seconds=20,
+        )
+    finally:
+        stop.set()
+        for task in (worker_task, dead_letter_task):
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        await sms_queue.queue_broker.close()
+
+    assert dead_letter_body == b'{"message_id":"not-a-uuid"}'
+    assert claim_attempts == 2
+    assert provider_calls == [message_id]
+    assert state["status"] == "SUBMITTED"
+    assert state["attempts"] == 1
+    assert state["agg_status"] == "ENROUTE"
+    assert state["provider_message_id"] == "provider-" + message_id
