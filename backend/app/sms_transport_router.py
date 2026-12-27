@@ -86,12 +86,27 @@ class SmsTransportRouter:
                 )
 
         provider = AndroidGatewayProvider(device_credentials)
-        provider_message_id = await provider.send_sms(
-            message_id=message_id,
-            recipient_e164=str(job["remote_e164"]),
-            body=str(job["body"]),
-            sim_number=int(reservation["sim_number"]),
-        )
+        try:
+            provider_message_id = await provider.send_sms(
+                message_id=message_id,
+                recipient_e164=str(job["remote_e164"]),
+                body=str(job["body"]),
+                sim_number=int(reservation["sim_number"]),
+            )
+        except AndroidGatewayError as exc:
+            # Only a definitive 4xx rejection is known not to have been queued.
+            # Timeout, connection loss, malformed 2xx and 5xx keep the quota
+            # reserved because the handset may already have accepted the SMS.
+            if not exc.uncertain:
+                async with SessionLocal() as db:
+                    async with db.begin():
+                        await sim_number_pool.release_capacity(
+                            db,
+                            tenant_id=str(job["tenant_id"]),
+                            gateway_sim_id=str(gateway_sim_id),
+                            parts_count=int(job["parts_count"]),
+                        )
+            raise
         return AndroidSubmission(
             provider_message_id=provider_message_id,
             transport="ANDROID",
