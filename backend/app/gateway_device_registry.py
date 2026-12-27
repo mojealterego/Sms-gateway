@@ -1,10 +1,8 @@
 """Tenant-scoped registry for Android gateway devices and SIM inventory."""
 from __future__ import annotations
 
-import hashlib
-import ipaddress
+import json
 import re
-import secrets
 import uuid
 from typing import Any
 
@@ -42,9 +40,12 @@ class GatewayDeviceRegistry:
         auth_username: str,
         auth_password: str,
         webhook_signing_key: str,
+        provider_device_id: str | None = None,
     ) -> dict[str, Any]:
         if api_mode not in {"LOCAL", "PRIVATE"}:
             raise ValueError("api_mode must be LOCAL or PRIVATE")
+        if api_mode == "PRIVATE" and not provider_device_id:
+            raise ValueError("provider_device_id is required for Private API mode")
         if not display_name.strip() or len(display_name) > 80:
             raise ValueError("display_name must contain 1-80 characters")
         if not auth_username or len(auth_username) > 128:
@@ -70,11 +71,12 @@ class GatewayDeviceRegistry:
                 text("""
                   INSERT INTO gateway_devices(
                     id,tenant_id,display_name,api_mode,api_base_url,auth_username,
-                    auth_password_ciphertext,webhook_signing_key_ciphertext,status
+                    auth_password_ciphertext,webhook_signing_key_ciphertext,
+                    provider_device_id,status
                   )
                   VALUES(
                     CAST(:id AS uuid),CAST(:tenant AS uuid),:name,:mode,:url,:username,
-                    :auth_cipher,:webhook_cipher,'PENDING'
+                    :auth_cipher,:webhook_cipher,:provider_device_id,'PENDING'
                   )
                 """),
                 {
@@ -95,6 +97,7 @@ class GatewayDeviceRegistry:
             api_mode=api_mode,
             username=auth_username,
             password=auth_password,
+            provider_device_id=provider_device_id,
         )
         provider = AndroidGatewayProvider(credentials)
         registered: list[str] = []
@@ -116,7 +119,7 @@ class GatewayDeviceRegistry:
                   WHERE id=CAST(:id AS uuid) AND tenant_id=CAST(:tenant AS uuid)
                 """),
                 {
-                    "events": __import__("json").dumps(registered),
+                    "events": json.dumps(registered),
                     "error": registration_error,
                     "id": device_id,
                     "tenant": tenant_id,
