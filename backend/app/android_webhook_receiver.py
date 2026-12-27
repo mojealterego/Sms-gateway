@@ -190,9 +190,19 @@ class AndroidWebhookReceiver:
                 error_code="ANDROID_WEBHOOK_EVENT",
             )
 
-        if not hmac.compare_digest(
-            webhook_id,
+        canonical_event_type = {
+            "message:sent": "sms:sent",
+            "message:delivered": "sms:delivered",
+            "message:failed": "sms:failed",
+            "message:cancelled": "sms:cancelled",
+        }.get(event_type, event_type)
+        accepted_webhook_ids = {
             android_webhook_id(normalized_device_id, event_type),
+            android_webhook_id(normalized_device_id, canonical_event_type),
+        }
+        if not any(
+            hmac.compare_digest(webhook_id, expected_id)
+            for expected_id in accepted_webhook_ids
         ):
             raise AndroidWebhookError(
                 "Android webhook ID does not match the registered device/event",
