@@ -1598,6 +1598,20 @@ async def _process_android_gateway_event(
         return
 
     if event_type == "system:ping":
+        health_payload = payload.get("health")
+        health_status = (
+            health_payload.get("status","").strip().lower()
+            if isinstance(health_payload,dict)
+            and isinstance(health_payload.get("status"),str)
+            else ""
+        )
+        if health_status not in {"healthy","ok","ready","pass","degraded","unhealthy","unavailable"}:
+            raise AndroidWebhookError(
+                "Android system ping has an invalid health status",
+                http_status=422,
+                error_code="ANDROID_PING_HEALTH_INVALID",
+            )
+        device_healthy = health_status in {"healthy","ok","ready","pass"}
         async with SessionLocal() as db:
             async with db.begin():
                 result = await db.execute(
@@ -1605,13 +1619,18 @@ async def _process_android_gateway_event(
                       UPDATE gateway_devices
                       SET provider_device_id=COALESCE(provider_device_id,:provider_id),
                           status=CASE
+                            WHEN NOT CAST(:device_healthy AS boolean) THEN 'OFFLINE'
                             WHEN registered_webhooks @> CAST(:required_webhooks AS jsonb)
                               THEN 'ONLINE'
                             ELSE 'PENDING'
                           END,
                           last_seen_at=now(),
-                          last_health_ok_at=now(),
+                          last_health_ok_at=CASE
+                            WHEN CAST(:device_healthy AS boolean) THEN now()
+                            ELSE last_health_ok_at
+                          END,
                           last_error_code=CASE
+                            WHEN NOT CAST(:device_healthy AS boolean) THEN 'ANDROID_DEVICE_UNHEALTHY'
                             WHEN registered_webhooks @> CAST(:required_webhooks AS jsonb)
                               THEN NULL
                             ELSE 'ANDROID_WEBHOOK_REGISTRATION_INCOMPLETE'
@@ -1624,6 +1643,7 @@ async def _process_android_gateway_event(
                     """),
                     {
                         "provider_id": provider_device_id,
+                        "device_healthy":device_healthy,
                         "required_webhooks": json.dumps(list(ANDROID_WEBHOOK_EVENTS)),
                         "device": device_id,
                         "tenant": tenant_id,
