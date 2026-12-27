@@ -348,15 +348,51 @@ class AndroidGatewayProvider:
 
     async def health(self) -> bool:
         try:
-            response = await self._request("GET", self._path("health", "health"))
-            value = self._response_json(response)
-            status = str(value.get("status", "")).strip().lower()
-            if status and status not in {"pass", "ok", "healthy", "ready"}:
-                return False
             if self.credentials.api_mode == "LOCAL":
-                return bool(status) or response.status_code in {200, 204}
+                response = await self._request("GET", "health")
+                value = self._response_json(response)
+                status = str(value.get("status", "")).strip().lower()
+                return response.status_code in {200, 204} and (
+                    not status or status in {"pass", "ok", "healthy", "ready"}
+                )
 
-            # Private API is shared by a tenant; confirm the configured device
+            # The cloud/private API is mounted at /3rdparty/v1, while health
+            # probes live at the origin root.
+            parsed = urlsplit(self.base_url)
+            origin = f"{parsed.scheme}://{parsed.netloc}"
+            async with httpx.AsyncClient(
+                auth=self._auth,
+                timeout=httpx.Timeout(self.timeout_seconds),
+                follow_redirects=False,
+                transport=self.transport,
+                trust_env=False,
+                verify=self.verify_tls,
+            ) as client:
+                health_response = await client.get(
+                    origin + "/health",
+                    headers={"Accept": "application/json"},
+                )
+                if health_response.is_redirect or health_response.status_code >= 400:
+                    return False
+                health_data = health_response.json() if health_response.content else {}
+                health_status = str(health_data.get("status", "")).strip().lower()
+                if health_status and health_status not in {"pass", "ok", "healthy", "ready"}:
+                    return False
+
+            # Confirm the configured device exists in the authenticated tenant's inventory.
+            devices_response = await self._request("GET", "devices")
+            devices_value = devices_response.json() if devices_response.content else []
+            if isinstance(devices_value, dict):
+                devices = devices_value.get("devices", devices_value.get("items", []))
+            else:
+                devices = devices_value
+            return isinstance(devices, list) and any(
+                isinstance(device, dict)
+                and device.get("id") == self.credentials.provider_device_id
+                for device in devices
+            )
+        except (AndroidGatewayError, ValueError, json.JSONDecodeError):
+            return False
             # is actually present rather than accepting any healthy server.
             devices_response = await self._request("GET", "devices")
             devices_value = devices_response.json() if devices_response.content else []
