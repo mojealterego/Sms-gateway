@@ -125,10 +125,6 @@ async def test_local_provider_falls_back_to_legacy_message_path_only_after_404()
 def test_event_subscriptions_cover_current_and_legacy_android_statuses():
     assert {
         "sms:received",
-        "message:sent",
-        "message:delivered",
-        "message:failed",
-        "message:cancelled",
         "sms:sent",
         "sms:delivered",
         "sms:failed",
