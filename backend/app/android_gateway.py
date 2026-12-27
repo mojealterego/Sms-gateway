@@ -371,52 +371,19 @@ class AndroidGatewayProvider:
             )
         return rows
 
-    async def health(self) -> bool:
+    async def health_status(self) -> str:
+        """Return the vendor health state: pass, warn, or fail."""
         try:
-            # Both Local and Private expose /health under their API base path.
-            # For Private this is /3rdparty/v1/health (or /api/3rdparty/v1/health
-            # on a self-hosted server without URL rewriting).
             response = await self._request("GET", "health")
             value = self._response_json(response)
             status = str(value.get("status", "")).strip().lower()
-            return response.status_code in {200, 204} and (
-                not status or status in {"pass", "ok", "healthy", "ready"}
-            )
+            if response.status_code in {200, 204} and status in {"pass", "warn"}:
+                return status
+            if response.status_code >= 500 or status == "fail":
+                return "fail"
+            return "fail"
         except (AndroidGatewayError, httpx.HTTPError, ValueError, json.JSONDecodeError):
-            return False
-            parsed = urlsplit(self.base_url)
-            origin = f"{parsed.scheme}://{parsed.netloc}"
-            async with httpx.AsyncClient(
-                auth=self._auth,
-                timeout=httpx.Timeout(self.timeout_seconds),
-                follow_redirects=False,
-                transport=self.transport,
-                trust_env=False,
-                verify=self.verify_tls,
-            ) as client:
-                health_response = await client.get(
-                    origin + "/health",
-                    headers={"Accept": "application/json"},
-                )
-                if health_response.is_redirect or health_response.status_code >= 400:
-                    return False
-                health_data = health_response.json() if health_response.content else {}
-                if not isinstance(health_data, dict):
-                    return False
-                health_status = str(health_data.get("status", "")).strip().lower()
-                if health_status and health_status not in {"pass", "ok", "healthy", "ready"}:
-                    return False
+            return "fail"
 
-            devices_response = await self._request("GET", "devices")
-            devices_value = devices_response.json() if devices_response.content else []
-            if isinstance(devices_value, dict):
-                devices = devices_value.get("devices", devices_value.get("items", []))
-            else:
-                devices = devices_value
-            return isinstance(devices, list) and any(
-                isinstance(device, dict)
-                and device.get("id") == self.credentials.provider_device_id
-                for device in devices
-            )
-        except (AndroidGatewayError, httpx.HTTPError, ValueError, json.JSONDecodeError):
-            return False
+    async def health(self) -> bool:
+        return await self.health_status() == "pass"
