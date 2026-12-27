@@ -13,10 +13,10 @@ from .config import settings
 
 ANDROID_WEBHOOK_EVENTS = (
     "sms:received",
-    "sms:sent",
-    "sms:delivered",
-    "sms:failed",
-    "sms:cancelled",
+    "message:sent",
+    "message:delivered",
+    "message:failed",
+    "message:cancelled",
     "app:started",
     "system:ping",
 )
@@ -309,7 +309,7 @@ class AndroidGatewayProvider:
                 "event": event_type,
             }
             if self.credentials.api_mode == "PRIVATE" and self.credentials.provider_device_id:
-                payload["device_id"] = self.credentials.provider_device_id
+                payload["deviceId"] = self.credentials.provider_device_id
             await self._request("POST", path, json_body=payload)
             registered.append(event_type)
         return registered
