@@ -254,6 +254,8 @@ class GatewayDeviceRegistry:
             )).mappings().first()
             if device is None:
                 raise LookupError("Android gateway device not found")
+            if device["status"] in {"DISABLED", "QUARANTINE"}:
+                raise LookupError("Android gateway device is disabled or quarantined")
             if device["provider_device_id"] and device["provider_device_id"] != provider_device_id:
                 raise ValueError("Android provider device identity changed")
             await db.execute(
@@ -306,7 +308,12 @@ class GatewayDeviceRegistry:
                         phone_number=COALESCE(EXCLUDED.phone_number,gateway_sims.phone_number),
                         carrier_name=COALESCE(EXCLUDED.carrier_name,gateway_sims.carrier_name),
                         iccid_last4=COALESCE(EXCLUDED.iccid_last4,gateway_sims.iccid_last4),
-                        status='ACTIVE',last_seen_at=now(),updated_at=now()
+                        status=CASE
+                          WHEN gateway_sims.status IN ('QUARANTINE','DISABLED')
+                          THEN gateway_sims.status
+                          ELSE 'ACTIVE'
+                        END,
+                        last_seen_at=now(),updated_at=now()
                     """),
                     {
                         "tenant": tenant_id,
@@ -318,17 +325,19 @@ class GatewayDeviceRegistry:
                         "iccid": iccid_last4,
                     },
                 )
-            if active_numbers:
-                await db.execute(
-                    text("""
-                      UPDATE gateway_sims
-                      SET status='OFFLINE',updated_at=now()
-                      WHERE gateway_device_id=CAST(:device AS uuid)
-                        AND sim_number <> ALL(:active)
-                        AND status='ACTIVE'
-                    """),
-                    {"device": device_id, "active": active_numbers},
-                )
+            await db.execute(
+                text("""
+                  UPDATE gateway_sims
+                  SET status='OFFLINE',updated_at=now()
+                  WHERE gateway_device_id=CAST(:device AS uuid)
+                    AND status='ACTIVE'
+                    AND (
+                      cardinality(CAST(:active AS smallint[])) = 0
+                      OR sim_number <> ALL(CAST(:active AS smallint[]))
+                    )
+                """),
+                {"device": device_id, "active": active_numbers},
+            )
         return len(active_numbers)
 
     async def resolve_sim(
