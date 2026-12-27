@@ -246,9 +246,10 @@ Status: projekt sandboxa przeanalizowany; nie wdrożono jeszcze plików `sandbox
 
 ## O-00 — runner i status przygotowania weryfikacji (2026-12-27)
 
-- [x] Dodano `scripts/run_postgres_e2e.sh`: preflight Docker Engine/Compose i zależności Python, walidacja Compose, oczekiwanie na healthchecki, zapis wersji środowiska i digestów obrazów, log pytest oraz logów usług.
+- [x] Dodano `scripts/run_postgres_e2e.sh`: preflight Docker Engine/Compose i zależności Python, walidacja Compose, oczekiwanie na healthchecki, zapis wersji środowiska i digestów obrazów, log pytest oraz logów usług. Runner wymaga dokładnie 4 passed oraz odrzuca skip, xfail, xpass i błędy.
 - [x] Runner używa wyłącznie izolowanego projektu `sms-gateway-postgres-e2e`, loopback portów z `docker-compose.integration.yml` i domyślnie usuwa jego tymczasowe dane po zakończeniu.
 - [x] Artefakty uruchomienia są pomijane przez Git w `.e2e-results/`.
+- [x] Składnia Bash i ścieżka fail-fast bez Docker CLI sprawdzone lokalnie; parser podsumowania sprawdzony dla pełnego PASS, skipów i braku podsumowania.
 - [ ] Uruchomić runner i potwierdzić dokładnie cztery testy bez `skip`.
 - [ ] Zachować artefakty: wersje/digesty obrazów, wynik pytest i logi PostgreSQL/RabbitMQ.
 - [ ] Dopiero po wykonaniu powyższych punktów zamknąć O-00 i przejść do O-01.

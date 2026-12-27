@@ -389,7 +389,7 @@ python3 -m pip install -r backend/requirements-dev.txt
 bash scripts/run_postgres_e2e.sh
 ```
 
-Runner sprawdza Docker Engine, Docker Compose, zależności Pythona i konfigurację Compose; czeka na healthchecki, zapisuje wersje klienta/serwera, identyfikatory i digesty obrazów, pełny wynik pytest oraz logi kontenerów. Domyślnie po teście wykonuje `docker compose down -v` wyłącznie dla własnego projektu integracyjnego. Artefakty trafiają do `.e2e-results/`; można zmienić katalog przez `E2E_ARTIFACT_DIR`. Ustaw `KEEP_TEST_INFRA=1` wyłącznie wtedy, gdy chcesz pozostawić izolowane kontenery do diagnostyki. Test nie może być uruchamiany na bazie produkcyjnej.
+Runner sprawdza Docker Engine, Docker Compose, zależności Pythona i konfigurację Compose; czeka na healthchecki, zapisuje wersje klienta/serwera, identyfikatory i digesty obrazów, pełny wynik pytest oraz logi kontenerów. Dodatkowo odrzuca wynik inny niż dokładnie 4 passed, 0 skipped i 0 błędów/xfail/xpass. Domyślnie po teście wykonuje `docker compose down -v` wyłącznie dla własnego projektu integracyjnego. Artefakty trafiają do `.e2e-results/`; można zmienić katalog przez `E2E_ARTIFACT_DIR`. Ustaw `KEEP_TEST_INFRA=1` wyłącznie wtedy, gdy chcesz pozostawić izolowane kontenery do diagnostyki. Test nie może być uruchamiany na bazie produkcyjnej.
 
 Zakres:
 - test_postgres_concurrent_webhook_claim_and_attempt_fencing: dwa równoległe claimy tego samego eventu na PostgreSQL, blokada wiersza, lease reclaim i odrzucenie finalizacji przez starego workera.
