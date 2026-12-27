@@ -116,8 +116,8 @@ CREATE TABLE IF NOT EXISTS gateway_cost_ledger (
     tenant_id UUID REFERENCES tenants(id) ON DELETE RESTRICT,
     gateway_device_id UUID REFERENCES gateway_devices(id) ON DELETE RESTRICT,
     gateway_sim_id UUID REFERENCES gateway_sims(id) ON DELETE RESTRICT,
-    number_id UUID REFERENCES number_pool(id) ON DELETE SET NULL,
-    message_id UUID REFERENCES sms_messages(id) ON DELETE SET NULL,
+    number_id UUID REFERENCES number_pool(id) ON DELETE RESTRICT,
+    message_id UUID REFERENCES sms_messages(id) ON DELETE RESTRICT,
     entry_type VARCHAR(24) NOT NULL
         CHECK (entry_type IN (
             'SIM_SUBSCRIPTION','SMS_USAGE','DEVICE_PURCHASE',
