@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 
 E164_PL = re.compile(r"^\+48[1-9][0-9]{8}$")
@@ -322,8 +322,8 @@ class GatewayDeviceCreateRequest(APIModel):
     api_base_url: str = Field(min_length=8, max_length=512)
     provider_device_id: str | None = Field(default=None, min_length=1, max_length=21)
     auth_username: str = Field(min_length=1, max_length=128)
-    auth_password: str = Field(min_length=12, max_length=4096)
-    webhook_signing_key: str = Field(min_length=32, max_length=256)
+    auth_password: SecretStr = Field(min_length=12, max_length=4096)
+    webhook_signing_key: SecretStr = Field(min_length=32, max_length=256)
 
     @field_validator("display_name", "auth_username")
     @classmethod
