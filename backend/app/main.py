@@ -623,15 +623,18 @@ async def get_consent_history(
 @app.get("/v1/numbers",response_model=list[NumberPoolOut])
 async def list_numbers(tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
     result=await db.execute(text("""
-      SELECT id,e164_number,carrier_id,smpp_cid,sip_trunk_id,capabilities,
-             status,dlr_health_pct,daily_sms_cap,daily_sms_sent,
-             verified_at,verification_reference
-      FROM number_pool
-      WHERE tenant_id=CAST(:tenant AS uuid)
-      ORDER BY created_at ASC,id ASC
+      SELECT n.id,n.e164_number,n.carrier_id,n.smpp_cid,n.sip_trunk_id,
+             n.sms_transport,n.gateway_sim_id,s.sim_number,n.capabilities,
+             n.status,n.dlr_health_pct,n.daily_sms_cap,n.daily_sms_sent,
+             n.verified_at,n.verification_reference
+      FROM number_pool n
+      LEFT JOIN gateway_sims s ON s.id=n.gateway_sim_id
+      WHERE n.tenant_id=CAST(:tenant AS uuid)
+      ORDER BY n.created_at ASC,n.id ASC
       LIMIT 500
     """),{"tenant":tenant})
     return [NumberPoolOut.model_validate(dict(row)) for row in result.mappings().all()]
+
 
 
 @app.post("/v1/numbers",response_model=NumberPoolOut,status_code=201)
@@ -651,33 +654,60 @@ async def add_number(
         "voice_out":payload.voice_out,
         "voice_in":payload.voice_in,
     }
+    if payload.sms_transport == "ANDROID":
+        sim = (await db.execute(text("""
+          SELECT s.id,s.phone_number,s.status,d.status AS device_status
+          FROM gateway_sims s
+          JOIN gateway_devices d ON d.id=s.gateway_device_id
+          WHERE s.id=CAST(:sim AS uuid)
+            AND s.tenant_id=CAST(:tenant AS uuid)
+            AND d.tenant_id=CAST(:tenant AS uuid)
+        """),{"sim":str(payload.gateway_sim_id),"tenant":tenant})).mappings().first()
+        await db.rollback()
+        if sim is None:
+            raise HTTPException(404,"Android SIM was not found for this tenant")
+        if sim["status"] in {"QUARANTINE","DISABLED"} or sim["device_status"] in {"QUARANTINE","DISABLED"}:
+            raise HTTPException(409,"Android SIM or device is quarantined or disabled")
+        if sim["phone_number"] and sim["phone_number"] != payload.e164_number:
+            raise HTTPException(409,"E.164 number does not match the Android SIM inventory")
     try:
         async with db.begin():
             result=await db.execute(text("""
               INSERT INTO number_pool(
                 tenant_id,e164_number,carrier_id,smpp_cid,sip_trunk_id,
-                capabilities,daily_sms_cap,status
+                sms_transport,gateway_sim_id,capabilities,daily_sms_cap,status
               )
               VALUES(
                 CAST(:tenant AS uuid),:e164,:carrier,:smpp,:trunk,
+                :transport,CAST(:sim AS uuid),
                 CAST(:capabilities AS jsonb),:daily_cap,'QUARANTINE'
               )
-              RETURNING id,e164_number,carrier_id,smpp_cid,sip_trunk_id,
-                        capabilities,status,dlr_health_pct,daily_sms_cap,
-                        daily_sms_sent,verified_at,verification_reference
+              RETURNING id
             """),{
                 "tenant":tenant,
                 "e164":payload.e164_number,
                 "carrier":payload.carrier_id,
                 "smpp":payload.smpp_cid,
                 "trunk":payload.sip_trunk_id,
+                "transport":payload.sms_transport,
+                "sim":str(payload.gateway_sim_id) if payload.gateway_sim_id else None,
                 "capabilities":json.dumps(capabilities),
                 "daily_cap":payload.daily_sms_cap,
             })
-            row=result.mappings().one()
+            number_id=result.scalar_one()
+            row=(await db.execute(text("""
+              SELECT n.id,n.e164_number,n.carrier_id,n.smpp_cid,n.sip_trunk_id,
+                     n.sms_transport,n.gateway_sim_id,s.sim_number,
+                     n.capabilities,n.status,n.dlr_health_pct,n.daily_sms_cap,
+                     n.daily_sms_sent,n.verified_at,n.verification_reference
+              FROM number_pool n
+              LEFT JOIN gateway_sims s ON s.id=n.gateway_sim_id
+              WHERE n.id=:id AND n.tenant_id=CAST(:tenant AS uuid)
+            """),{"id":number_id,"tenant":tenant})).mappings().one()
     except IntegrityError as exc:
         raise HTTPException(409,"The number already exists or violates a database constraint") from exc
     return NumberPoolOut.model_validate(dict(row))
+
 
 
 @app.patch("/v1/numbers/{number_id}/status")
