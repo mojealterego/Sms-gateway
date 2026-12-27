@@ -104,6 +104,8 @@ def validate_android_gateway_base_url(
             and settings.app_env != "production"
             and (allow_loopback is None or allow_loopback)
         )
+        if parsed.scheme == "http" and address.is_loopback and not development_loopback:
+            raise ValueError("Loopback HTTP is allowed only in development")
         if not development_loopback and not any(
             address.version == network.version and address in network
             for network in networks
@@ -111,8 +113,6 @@ def validate_android_gateway_base_url(
             raise ValueError("Android gateway IP is outside ANDROID_GATEWAY_ALLOWED_CIDRS")
         # Android Local Server documents HTTP on the private LAN. Protect that path
         # with a private network/VPN; HTTPS is preferred where a trusted device CA exists.
-        if parsed.scheme == "http" and address.is_loopback and not development_loopback:
-            raise ValueError("Loopback HTTP is allowed only in development")
     else:
         if parsed.scheme != "https":
             raise ValueError("PRIVATE Android gateway URLs must use HTTPS")
