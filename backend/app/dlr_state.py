@@ -17,21 +17,26 @@ def resolve_dlr_transition(previous: str, incoming: str) -> str:
 
 
 def aggregate_dlr_states(states: Iterable[str]) -> str:
-    """Map all correlated part states to the logical SMS aggregate state."""
+    """Aggregate one provider receipt per logical message across all SMS segments."""
     values = tuple(states)
     if not values:
         raise ValueError("At least one DLR part state is required")
+
     if all(value == "DELIVRD" for value in values):
         return "DELIVRD"
-    failures = {"UNDELIV", "REJECTD"}
-    if any(value in failures for value in values):
-        if len(values) == 1:
-            return "FAILED" if values[0] == "REJECTD" else "UNDELIV"
-        return "PARTIAL"
-    if any(value == "EXPIRED" for value in values):
-        if len(values) > 1 and any(value == "DELIVRD" for value in values):
-            return "PARTIAL"
-        return "EXPIRED"
+
+    # An outstanding or unknown segment means the logical message is not
+    # terminal yet. A delivered segment plus a still-enroute segment is not
+    # reported as PARTIAL until the remaining segment reaches a final state.
     if any(value == "UNKNOWN" for value in values):
         return "UNKNOWN"
-    return "ENROUTE"
+    if any(value not in FINAL_DLR_STATES for value in values):
+        return "ENROUTE"
+
+    if any(value == "DELIVRD" for value in values):
+        return "PARTIAL"
+    if any(value == "REJECTD" for value in values):
+        return "FAILED"
+    if any(value == "UNDELIV" for value in values):
+        return "UNDELIV"
+    return "EXPIRED"
