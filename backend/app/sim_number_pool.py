@@ -18,19 +18,20 @@ class SimNumberPool:
     ) -> dict[str, Any]:
         if not 1 <= parts_count <= 10:
             raise ValueError("parts_count must be between 1 and 10")
-        current = (await db.execute(
+        # Lock order is always device -> SIM. SIM inventory sync and device
+        # quarantine use the same order, preventing a device/SIM deadlock.
+        owner = (await db.execute(
             text("""
               SELECT gateway_device_id
               FROM gateway_sims
               WHERE id=CAST(:sim AS uuid)
                 AND tenant_id=CAST(:tenant AS uuid)
-                AND status='ACTIVE'
-              FOR UPDATE
             """),
             {"sim": gateway_sim_id, "tenant": tenant_id},
         )).mappings().first()
-        if current is None:
-            raise LookupError("Android SIM is offline, quarantined or disabled")
+        if owner is None:
+            raise LookupError("Android SIM is not registered for this tenant")
+
         device = (await db.execute(
             text("""
               SELECT id
@@ -41,12 +42,31 @@ class SimNumberPool:
               FOR SHARE
             """),
             {
-                "device": str(current["gateway_device_id"]),
+                "device": str(owner["gateway_device_id"]),
                 "tenant": tenant_id,
             },
         )).scalar_one_or_none()
         if device is None:
             raise LookupError("Android device is offline, quarantined or disabled")
+
+        current = (await db.execute(
+            text("""
+              SELECT id
+              FROM gateway_sims
+              WHERE id=CAST(:sim AS uuid)
+                AND tenant_id=CAST(:tenant AS uuid)
+                AND gateway_device_id=CAST(:device AS uuid)
+                AND status='ACTIVE'
+              FOR UPDATE
+            """),
+            {
+                "sim": gateway_sim_id,
+                "tenant": tenant_id,
+                "device": str(owner["gateway_device_id"]),
+            },
+        )).mappings().first()
+        if current is None:
+            raise LookupError("Android SIM is offline, quarantined or disabled")
 
         result = await db.execute(
             text("""
