@@ -88,12 +88,18 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                     sim_cards=sim_cards,
                 )
 
-            reachable = await provider.health()
-            healthy = webhooks_ready and reachable
-            status = "ONLINE" if healthy else "PENDING" if reachable else "OFFLINE"
+            provider_health = await provider.health_status()
+            reachable = provider_health in {"pass", "warn"}
+            healthy = webhooks_ready and provider_health == "pass"
+            status = (
+                "ONLINE" if healthy
+                else "PENDING" if reachable
+                else "OFFLINE"
+            )
             error_code = (
                 None if healthy
-                else "ANDROID_WEBHOOK_REGISTRATION_INCOMPLETE" if reachable
+                else "ANDROID_DEVICE_DEGRADED" if provider_health == "warn"
+                else "ANDROID_WEBHOOK_REGISTRATION_INCOMPLETE" if provider_health == "pass"
                 else "ANDROID_HEALTH_CHECK_FAILED"
             )
         except Exception as exc:
@@ -108,8 +114,8 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                       UPDATE gateway_devices
                       SET status=:status,
                           last_health_check_at=now(),
-                          last_seen_at=CASE WHEN :healthy THEN now() ELSE last_seen_at END,
-                          last_health_ok_at=CASE WHEN :healthy THEN now() ELSE last_health_ok_at END,
+                          last_seen_at=CASE WHEN :reachable THEN now() ELSE last_seen_at END,
+                          last_health_ok_at=CASE WHEN :reachable THEN now() ELSE last_health_ok_at END,
                           last_error_code=:error,
                           registered_webhooks=CAST(:events AS jsonb),
                           updated_at=now()
@@ -119,6 +125,7 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                     {
                         "status": status,
                         "healthy": healthy,
+                        "reachable": reachable,
                         "error": error_code,
                         "events": json.dumps(registered),
                         "id": device_id,
