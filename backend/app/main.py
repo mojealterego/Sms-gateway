@@ -1828,13 +1828,13 @@ async def _process_android_gateway_event(
 
         provider_event_id = str(envelope["id"])
         should_emit_event = True
-        event_data: dict[str, Any]
         async with SessionLocal() as db:
             async with db.begin():
                 row = (await db.execute(
                     text("""
                       SELECT m.id,m.tenant_id,m.number_id,m.parts_count,m.agg_status,
-                             m.gateway_event_id,
+                             m.gateway_event_id,m.gateway_delivered_event_id,
+                             m.gateway_failed_event_id,m.gateway_cancelled_event_id,
                              n.gateway_sim_id,n.e164_number,n.carrier_id,
                              s.gateway_device_id,s.sms_cost_micropln
                       FROM sms_messages m
@@ -1861,8 +1861,8 @@ async def _process_android_gateway_event(
                     )
 
                 if event_type == "sms:sent":
-                    # One logical send event per message. A replay after a crash
-                    # must not enqueue a second customer webhook or re-bill.
+                    # One logical send event per message. Replays after a crash
+                    # must not create another customer webhook or billing entry.
                     should_emit_event = row["gateway_event_id"] is None
                     if should_emit_event:
                         reported_parts = payload.get("partsCount", int(row["parts_count"]))
@@ -1913,31 +1913,14 @@ async def _process_android_gateway_event(
                                 },
                             )
 
-                elif event_type in {"sms:delivered", "sms:failed", "sms:cancelled"}:
-                    already_applied = bool((await db.execute(
-                        text("""
-                          SELECT 1
-                          FROM sms_parts_dlr
-                          WHERE gateway_event_id=:event_id
-                          LIMIT 1
-                        """),
-                        {"event_id": provider_event_id},
-                    )).scalar_one_or_none())
-                    should_emit_event = not already_applied
-
+                else:
+                    event_column = {
+                        "sms:delivered": "gateway_delivered_event_id",
+                        "sms:failed": "gateway_failed_event_id",
+                        "sms:cancelled": "gateway_cancelled_event_id",
+                    }[event_type]
+                    should_emit_event = row[event_column] is None
                     if should_emit_event:
-                        pending_part = (await db.execute(
-                            text("""
-                              SELECT id
-                              FROM sms_parts_dlr
-                              WHERE message_id=CAST(:message AS uuid)
-                                AND dlr_state IN ('QUEUED','SENT','ENROUTE')
-                              ORDER BY part_seq
-                              LIMIT 1
-                              FOR UPDATE
-                            """),
-                            {"message": normalized_message_id},
-                        )).scalar_one_or_none()
                         part_count = int((await db.execute(
                             text("""
                               SELECT COUNT(*) FROM sms_parts_dlr
@@ -1951,44 +1934,70 @@ async def _process_android_gateway_event(
                                 http_status=503,
                                 error_code="ANDROID_DLR_PARTS_NOT_READY",
                             )
-                        if pending_part is None:
-                            # All parts have a terminal state. Treat a late
-                            # report as an idempotent no-op, never as success.
+
+                        pending_count = int((await db.execute(
+                            text("""
+                              SELECT COUNT(*)
+                              FROM sms_parts_dlr
+                              WHERE message_id=CAST(:message AS uuid)
+                                AND dlr_state IN ('QUEUED','SENT','ENROUTE')
+                            """),
+                            {"message": normalized_message_id},
+                        )).scalar_one())
+                        if pending_count == 0:
+                            # A new terminal callback after the logical SMS has
+                            # already reached a terminal state is a no-op.
                             should_emit_event = False
-                        elif event_type == "sms:delivered":
-                            await db.execute(
-                                text("""
-                                  UPDATE sms_parts_dlr
-                                  SET dlr_state='DELIVRD',
-                                      gateway_event_id=:event_id,
-                                      done_at=COALESCE(done_at,now())
-                                  WHERE id=:id
-                                """),
-                                {"id": pending_part, "event_id": provider_event_id},
-                            )
                         else:
+                            target_state = (
+                                "DELIVRD" if event_type == "sms:delivered" else "UNDELIV"
+                            )
                             await db.execute(
                                 text("""
                                   UPDATE sms_parts_dlr
-                                  SET dlr_state='UNDELIV',
+                                  SET dlr_state=:target_state,
                                       done_at=COALESCE(done_at,now())
                                   WHERE message_id=CAST(:message AS uuid)
                                     AND dlr_state IN ('QUEUED','SENT','ENROUTE')
                                 """),
-                                {"message": normalized_message_id},
+                                {
+                                    "message": normalized_message_id,
+                                    "target_state": target_state,
+                                },
                             )
+                            # Exactly one provider status callback applies to the
+                            # logical SMS and therefore to every pending segment.
                             await db.execute(
                                 text("""
-                                  UPDATE sms_parts_dlr
-                                  SET gateway_event_id=:event_id
-                                  WHERE id=:id
+                                  UPDATE sms_messages
+                                  SET gateway_delivered_event_id=CASE
+                                        WHEN :column_name='gateway_delivered_event_id'
+                                          THEN :event_id
+                                        ELSE gateway_delivered_event_id
+                                      END,
+                                      gateway_failed_event_id=CASE
+                                        WHEN :column_name='gateway_failed_event_id'
+                                          THEN :event_id
+                                        ELSE gateway_failed_event_id
+                                      END,
+                                      gateway_cancelled_event_id=CASE
+                                        WHEN :column_name='gateway_cancelled_event_id'
+                                          THEN :event_id
+                                        ELSE gateway_cancelled_event_id
+                                      END
+                                  WHERE id=CAST(:message AS uuid)
                                 """),
-                                {"id": pending_part, "event_id": provider_event_id},
+                                {
+                                    "column_name": event_column,
+                                    "event_id": provider_event_id,
+                                    "message": normalized_message_id,
+                                },
                             )
 
                 part_states = (await db.execute(
                     text("""
-                      SELECT dlr_state FROM sms_parts_dlr
+                      SELECT dlr_state
+                      FROM sms_parts_dlr
                       WHERE message_id=CAST(:message AS uuid)
                       ORDER BY part_seq
                     """),
