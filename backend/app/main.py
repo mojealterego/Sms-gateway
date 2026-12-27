@@ -724,38 +724,69 @@ async def update_gateway_sim_status(
     db:AsyncSession=Depends(get_db),
 ):
     async with db.begin():
+        owner=(await db.execute(text("""
+          SELECT gateway_device_id
+          FROM gateway_sims
+          WHERE id=CAST(:sim AS uuid)
+            AND tenant_id=CAST(:tenant AS uuid)
+        """),{"sim":str(sim_id),"tenant":tenant})).mappings().first()
+        if owner is None:
+            raise HTTPException(404,"Android SIM was not found")
+
+        device=(await db.execute(text("""
+          SELECT id,status
+          FROM gateway_devices
+          WHERE id=CAST(:device AS uuid)
+            AND tenant_id=CAST(:tenant AS uuid)
+          FOR SHARE
+        """),{
+            "device":str(owner["gateway_device_id"]),
+            "tenant":tenant,
+        })).mappings().first()
+        if device is None:
+            raise HTTPException(404,"Android device was not found")
+
         current=(await db.execute(text("""
-          SELECT s.id,s.status AS sim_status,d.status AS device_status,
+          SELECT s.id,s.status AS sim_status,
                  n.id AS number_id,n.status AS number_status,n.verified_at
           FROM gateway_sims s
-          JOIN gateway_devices d ON d.id=s.gateway_device_id
           LEFT JOIN number_pool n ON n.gateway_sim_id=s.id
           WHERE s.id=CAST(:sim AS uuid)
             AND s.tenant_id=CAST(:tenant AS uuid)
-            AND d.tenant_id=CAST(:tenant AS uuid)
-          FOR UPDATE OF s,d
+          FOR UPDATE OF s
         """),{"sim":str(sim_id),"tenant":tenant})).mappings().first()
         if current is None:
             raise HTTPException(404,"Android SIM was not found")
         if payload.status=="ACTIVE":
-            if current["device_status"]!="ONLINE":
+            if device["status"]!="ONLINE":
                 raise HTTPException(409,"The Android device must be ONLINE before SIM activation")
             if current["number_id"] is not None and current["verified_at"] is None:
                 raise HTTPException(409,"The mapped E.164 number must be re-verified after SIM changes")
             if current["number_status"]=="DISABLED":
                 raise HTTPException(409,"The mapped number is DISABLED")
+
         await db.execute(text("""
           UPDATE gateway_sims
           SET status=:status,updated_at=now()
           WHERE id=CAST(:sim AS uuid)
-        """),{"sim":str(sim_id),"status":payload.status})
+            AND tenant_id=CAST(:tenant AS uuid)
+        """),{
+            "sim":str(sim_id),
+            "tenant":tenant,
+            "status":payload.status,
+        })
         if payload.status in {"QUARANTINE","DISABLED","OFFLINE"}:
             number_status="DISABLED" if payload.status=="DISABLED" else "QUARANTINE"
             await db.execute(text("""
               UPDATE number_pool
               SET status=:number_status
               WHERE gateway_sim_id=CAST(:sim AS uuid)
-            """),{"sim":str(sim_id),"number_status":number_status})
+                AND tenant_id=CAST(:tenant AS uuid)
+            """),{
+                "sim":str(sim_id),
+                "tenant":tenant,
+                "number_status":number_status,
+            })
     await publish_ws_best_effort(
         tenant,
         {
