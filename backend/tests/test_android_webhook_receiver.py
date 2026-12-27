@@ -228,3 +228,96 @@ async def test_current_webhook_worker_can_finish_its_own_attempt(monkeypatch):
 
     assert finished is True
     assert session.calls[0][1]["attempt"] == 3
+
+
+class _FencedEventSession:
+    def __init__(self, *, current_attempt: int):
+        self.current_attempt = current_attempt
+        self.status = "PROCESSING"
+        self.last_error_code = None
+        self.processed_at = None
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    def begin(self):
+        return self
+
+    async def execute(self, statement, params=None):
+        sql = str(statement)
+        values = params or {}
+        self.calls.append((sql, values))
+        if "UPDATE gateway_webhook_events" not in sql:
+            raise AssertionError("Unexpected SQL in fenced event test")
+        if (
+            values["attempt"] != self.current_attempt
+            or self.status != "PROCESSING"
+        ):
+            return _FakeResult(scalar=None)
+
+        self.status = values["status"]
+        self.last_error_code = values["error"]
+        if values["success"]:
+            self.processed_at = "now"
+        return _FakeResult(scalar=101)
+
+
+@pytest.mark.asyncio
+async def test_expired_worker_cannot_overwrite_reclaimed_event(monkeypatch):
+    session = _FencedEventSession(current_attempt=2)
+    monkeypatch.setattr("app.android_webhook_receiver.SessionLocal", lambda: session)
+    receiver = AndroidWebhookReceiver()
+
+    stale_finished = await receiver._finish_event(
+        device_id=DEVICE_ID,
+        provider_event_id="evt-fenced",
+        attempt=1,
+        success=False,
+        error_code="ANDROID_WEBHOOK_PROCESSING_ERROR",
+    )
+
+    assert stale_finished is False
+    assert session.status == "PROCESSING"
+    assert session.last_error_code is None
+
+    current_finished = await receiver._finish_event(
+        device_id=DEVICE_ID,
+        provider_event_id="evt-fenced",
+        attempt=2,
+        success=True,
+        error_code=None,
+    )
+
+    assert current_finished is True
+    assert session.status == "PROCESSED"
+    assert session.last_error_code is None
+    assert session.processed_at == "now"
+
+    stale_retry_finished = await receiver._finish_event(
+        device_id=DEVICE_ID,
+        provider_event_id="evt-fenced",
+        attempt=1,
+        success=False,
+        error_code="late-stale-failure",
+    )
+
+    assert stale_retry_finished is False
+    assert session.status == "PROCESSED"
+    assert session.last_error_code is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("attempt", [0, -1, True, 1.5])
+async def test_finish_event_rejects_invalid_attempt_token(monkeypatch, attempt):
+    with pytest.raises(ValueError, match="positive integer"):
+        await AndroidWebhookReceiver()._finish_event(
+            device_id=DEVICE_ID,
+            provider_event_id="evt-invalid-attempt",
+            attempt=attempt,
+            success=True,
+            error_code=None,
+        )
