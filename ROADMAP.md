@@ -172,3 +172,73 @@ Status: materiał przeanalizowany; nie jest jeszcze wdrożeniem ani podstawą do
 - [ ] O-05: Twilio/Stripe emulator — niezaimplementowane.
 - [ ] O-06: Quectel/Asterisk — niezaimplementowane.
 - [ ] Testy runtime nowych funkcji — nieuruchomione.
+
+
+## Analiza dostarczonego zakresu 4.2–4.3 i wariantu PRIVATE (2026-12-27)
+
+Status: projekt sandboxa przeanalizowany; nie wdrożono jeszcze plików `sandbox/` ani nakładki Compose. Nie potwierdzono zgodności wersji `emulate` ani uruchomienia emulatorów.
+
+### Decyzja architektoniczna
+
+- Przyjąć oddzielny profil sandbox jako izolowaną warstwę testową dołączaną do istniejącego `docker-compose.yml`; nie zastępować bazowego Compose i nie kopiować jego usług.
+- Przypiąć dokładną wersję pakietu `emulate`, Node runtime i lockfile. Zakaz `latest`, niezablokowanego `npx` i instalowania zależności przy każdym starcie.
+- Tryb E2E musi być deterministyczny i bez `--watch`; tryb watch może być osobnym poleceniem developerskim.
+- Emulatory custom muszą mieć jawne, testowalne kontrakty i state machine. Inspektor `/_emulate` jest narzędziem developerskim i nie może być dostępny z sieci publicznej.
+- Ruch emulatorów nie może wychodzić do prawdziwych providerów. Egress blokować na poziomie sieci/hosta, nie tylko przez konwencję w kodzie.
+- Nie deklarować „pełnej zgodności” Twilio/Stripe na podstawie uruchomienia kontenerów. Wspólny test kontraktowy driver ↔ emulator jest wymagany dla każdego obsługiwanego endpointu.
+
+### Wykryte problemy w przekazanym kodzie
+
+1. **Android webhook ma niezgodny kontrakt.** Emulator wysyła POST na `/internal/android/webhook` z niesygnowanym JSON. Aktualny backend wystawia `POST /internal/android/webhooks/{device_id}` i wymaga `X-Signature` oraz `X-Timestamp`; zdarzenie przechodzi przez AndroidWebhookReceiver, trwały inbox, deduplikację i fencing. Emulator musi mieć testowy sekret urządzenia i generować podpis HMAC nad dokładnymi bajtami body oraz timestamp; nie wolno dodawać niezabezpieczonego endpointu „tylko dla emulatora” do produkcyjnego backendu.
+2. **Brak rejestracji urządzenia zgodnej z backendem.** Podany `POST /v2/devices` i tabela `tenant_devices` nie są aktualnym kontraktem. Backend posiada istniejące endpointy/rejestr urządzeń `gateway_devices` i `gateway_sims`; sandbox powinien zasilać je przez oficjalny provisioning/test fixtures lub kontrolowany test API.
+3. **Emulator Android pomija model provider event.** Wysłanie wyłącznie `sms:delivered` nie testuje `sms:sent`, event ID, powtórzeń, kolejności, błędów ani webhook registration. Wymagane są osobne zdarzenia `sent`, `delivered`, `failed`, `received`, deterministyczne identyfikatory, retry/replay i możliwość opóźniania.
+4. **Stan emulatora jest ulotny.** `setTimeout` + fire-and-forget `fetch` może zgubić DLR przy restarcie i powoduje niedeterministyczne testy. Wymagany jest kontrolowany scheduler/test clock albo jawne endpointy symulacji zdarzeń; test ma móc wymusić event bez zależności od realnego czasu.
+5. **Brak scenariuszy awarii.** Custom emulatory muszą pozwalać testom wymusić timeout przed przyjęciem, timeout po przyjęciu (UNKNOWN), 4xx reject, 5xx, offline, rate limit, duplikat, opóźniony/odwrócony DLR i błędne payloady.
+6. **WhatsApp auth jest pozorna.** Sprawdzenie wyłącznie prefiksu `Bearer ` dopuszcza dowolny sekret. Emulator ma przyjmować tylko jawnie skonfigurowany sekret testowy i porównywać go bezpiecznie; nigdy nie używać produkcyjnych tokenów.
+7. **WhatsApp status jest zbyt optymistyczny.** Natychmiastowe `delivered` omija `queued/sent/delivered/read/failed`. Statusy powinny być sterowane przez test i mieć korelację webhookową z backendem. Edycja musi sprawdzać okno 15 minut na zegarze kontrolowanym przez test.
+8. **Ryzyko wycieku przez inspector.** Porty 4009/4013/4050/4051 nie mogą być publikowane na wszystkich interfejsach hosta. Domyślnie bind do `127.0.0.1`, bez publicznego ingress, z osobną siecią i bez dostępu do produkcyjnych sekretów.
+9. **Zależności i start.** `emulate: latest`, `npx emulate`, brak lockfile i `npm install` podczas startu uniemożliwiają powtarzalność oraz zwiększają ryzyko supply-chain. Zbudować przypięty obraz z `npm ci`; skanować lockfile i obraz.
+10. **Lifecycle Compose.** Samo `depends_on: - emulate` nie oznacza gotowości emulatora. Dodać healthcheck dla każdego listenera i `condition: service_healthy`; backend musi fail-closed, jeśli uruchomiono tryb sandbox bez sandboxowych URL/kluczy.
+11. **Ścieżki E2E są niezgodne z aktualnym API.** Przykładowe `/v2/omni/send`, `/v2/devices`, `/v2/otp/*` i `X-API-Key` nie są potwierdzonymi kontraktami aktualnego backendu. Obecne API używa `/v1/*`, `Authorization: Bearer`, `Idempotency-Key` oraz tenant ID z konfiguracji API. Nie kopiować curl bez aktualizacji do istniejących endpointów i schematów.
+12. **Stripe nie jest faktycznie testowany przez pokazany scenariusz.** Brakuje utworzenia sesji/PaymentIntent, poprawnego podpisania eventu, replay, walidacji kwoty/waluty/tenant, idempotencji event ID i sprawdzenia księgi. Port 4009 sam nie potwierdza działania Stripe.
+13. **Twilio MO/Verify nie dowodzi pełnej platformy.** Należy sprawdzić, czy emulator w przypiętej wersji obsługuje podane ścieżki, Basic Auth, seed OTP, status callback i inbound simulation. Callback Twilio musi być uwierzytelniony i deduplikowany; nie przyjmować dowolnego form-urlencoded.
+14. **Wariant PRIVATE Compose jest niekompletny względem repo.** Proponuje inne nazwy zmiennych i serwisy, omija Redis/RabbitMQ/worker i migracje repo. Nie może zastąpić istniejącego Compose. Najpierw należy rozszerzyć aktualny deployment o opcjonalne profile/adaptery i używać istniejącego schematu.
+15. **Android server vs Android app.** `capcom6/sms-gateway` server/container i aplikacja Android są różnymi elementami architektury. Nie zakładać, że kontener serwera zapewni fizyczny modem/SIM ani że Local Server i Private Server mają identyczne endpointy/auth/webhook contracts.
+16. **WAHA/Evolution API.** Nie zatwierdzać stwierdzenia, że „wszystkie funkcje są darmowe” ani że każda wiadomość jest bezpłatna. Wymaga to sprawdzenia licencji, wersji obrazu, silnika, warunków WhatsApp, ryzyka blokady konta, opt-in i ograniczeń produkcyjnych. Nie jest to automatyczny zamiennik oficjalnego API.
+17. **Zero zł nie jest gwarantowane.** Self-hosted software może nie mieć opłaty licencyjnej, ale SIM/taryfa, energia, internet, urządzenia, numery, utrzymanie i zgodność nadal kosztują. „0 zł za SMS/minutę” jest prawdziwe wyłącznie w granicach konkretnej taryfy operatora i jej regulaminu, nie jako właściwość systemu.
+
+### Docelowa struktura sandboxa
+
+- `sandbox/package.json` — dokładna wersja `emulate`, przypięty Node/npm i skrypty `start`, `test`, `typecheck`; żadnego `latest`.
+- `sandbox/package-lock.json` — pełny lockfile, instalacja przez `npm ci`.
+- `sandbox/emulate.config.ts` — tylko konfiguracja publicznie potwierdzona dla przypiętej wersji; custom emulatory w osobnych plikach/modułach.
+- `sandbox/emulators/android-sms-gateway.ts` — Multi-SIM, Basic Auth, model stanów, signed callbacks zgodne z receiverem, kontrolowane event replay.
+- `sandbox/emulators/turbo-notify.ts` — autoryzacja testowa, send/status/edit i sterowany zegar.
+- `sandbox/fixtures/` — deterministyczne tenant/device/SIM/provider fixtures bez prawdziwych sekretów.
+- `sandbox/tests/` — testy kontraktowe, scenariusze awarii, webhook replay, DLR ordering i izolacji egress.
+- `docker-compose.override.sandbox.yml` — dołącza emulator do istniejącego Compose, publikuje porty tylko na loopback i ustawia jawne sandbox URLs/secrets; nie zmienia produkcyjnych domyślnych wartości.
+- `docker-compose.private.yml` — nie tworzyć jako konkurencyjnego stacka, dopóki nie będzie mapy usług/volumes/secrets/migracji. Docelowo wariant PRIVATE powinien być profilem lub override istniejącego stacka.
+
+### Testy akceptacyjne 4.2–4.3
+
+- Start i stop sandboxa bez dostępu do Internetu po pobraniu przypiętych obrazów/paczek.
+- Healthcheck każdego emulatora oraz fail-closed backendu przy braku emulatora w trybie sandbox.
+- Android HMAC poprawny, błędny, przeterminowany, replay, duplikat event ID i eventy w złej kolejności.
+- Android Multi-SIM: slot 1/2, nieaktywna SIM, limit dzienny, stabilna korelacja i odbiór MO.
+- WhatsApp: poprawny/błędny token, send, sent/delivered/read/failed, edit przed i po 15 minutach.
+- Twilio: Messages, Verify i Voice wyłącznie dla endpointów potwierdzonych testem kontraktowym; callback signature/auth i inbound MO.
+- Stripe: raw-body signature, timestamp tolerance, duplicate event, invalid signature, amount/currency mismatch, test/live mismatch i księgowanie dokładnie raz.
+- Fault injection: offline, DNS failure, connect timeout, read timeout po submit, 429, 5xx, delayed/duplicate webhook i restart emulatora.
+- Egress test: sandbox nie może połączyć się z prawdziwymi endpointami operatorów, Stripe, Twilio ani WhatsApp.
+- Compose config validation, obraz build, npm ci, typecheck, unit, integration i pełny E2E.
+
+### Status zakresu
+
+- [x] Materiał 4.2–4.3 oraz wariant PRIVATE odebrany i przeanalizowany.
+- [x] Potwierdzono niezgodność Android webhook path/auth z istniejącym backendem.
+- [x] Potwierdzono konflikt przykładowych endpointów/API keys z aktualnym API.
+- [ ] `sandbox/` i custom emulatory — niezaimplementowane.
+- [ ] Nakładka Compose sandbox — niezaimplementowana.
+- [ ] PRIVATE profile zgodny z istniejącym stackiem — niezaimplementowany.
+- [ ] Testy kontraktowe i izolacja egress — nieuruchomione.
+- [ ] Koszty/licencje/warunki WhatsApp i operatorów — niezweryfikowane.
