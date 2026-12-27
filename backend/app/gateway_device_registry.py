@@ -349,13 +349,16 @@ class GatewayDeviceRegistry:
     ) -> dict[str, Any] | None:
         return (await db.execute(
             text("""
-              SELECT s.id AS gateway_sim_id,s.tenant_id,s.phone_number,s.status,
+              SELECT s.id AS gateway_sim_id,s.tenant_id,s.phone_number,
+                     s.status AS sim_status,d.status AS device_status,
                      n.id AS number_id,n.e164_number,n.status AS number_status,
                      n.verified_at,n.capabilities,n.sms_transport
               FROM gateway_sims s
+              JOIN gateway_devices d ON d.id=s.gateway_device_id
               LEFT JOIN number_pool n ON n.gateway_sim_id=s.id
               WHERE s.gateway_device_id=CAST(:device AS uuid)
                 AND s.sim_number=:sim
+                AND s.tenant_id=d.tenant_id
               LIMIT 1
             """),
             {"device": device_id, "sim": sim_number},
