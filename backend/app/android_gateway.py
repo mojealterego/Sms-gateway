@@ -96,7 +96,7 @@ def validate_android_gateway_base_url(
                 raise ValueError("Android Gateway HTTP is allowed only for 127.0.0.1 in development; LAN devices require HTTPS")
         if address.is_unspecified or address.is_multicast or address.is_link_local or address.is_global:
             raise ValueError("LOCAL Android gateway IP must be a private, loopback or VPN address")
-        if not any(
+        if not development_loopback and not any(
             address.version == network.version and address in network
             for network in networks
         ):
