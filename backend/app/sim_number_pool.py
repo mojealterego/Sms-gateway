@@ -18,6 +18,36 @@ class SimNumberPool:
     ) -> dict[str, Any]:
         if not 1 <= parts_count <= 10:
             raise ValueError("parts_count must be between 1 and 10")
+        current = (await db.execute(
+            text("""
+              SELECT gateway_device_id
+              FROM gateway_sims
+              WHERE id=CAST(:sim AS uuid)
+                AND tenant_id=CAST(:tenant AS uuid)
+                AND status='ACTIVE'
+              FOR UPDATE
+            """),
+            {"sim": gateway_sim_id, "tenant": tenant_id},
+        )).mappings().first()
+        if current is None:
+            raise LookupError("Android SIM is offline, quarantined or disabled")
+        device = (await db.execute(
+            text("""
+              SELECT id
+              FROM gateway_devices
+              WHERE id=CAST(:device AS uuid)
+                AND tenant_id=CAST(:tenant AS uuid)
+                AND status='ONLINE'
+              FOR SHARE
+            """),
+            {
+                "device": str(current["gateway_device_id"]),
+                "tenant": tenant_id,
+            },
+        )).scalar_one_or_none()
+        if device is None:
+            raise LookupError("Android device is offline, quarantined or disabled")
+
         result = await db.execute(
             text("""
               UPDATE gateway_sims s
@@ -33,6 +63,16 @@ class SimNumberPool:
                 AND d.id=s.gateway_device_id
                 AND s.status='ACTIVE'
                 AND d.status='ONLINE'
+                AND EXISTS (
+                  SELECT 1
+                  FROM number_pool n
+                  WHERE n.gateway_sim_id=s.id
+                    AND n.tenant_id=s.tenant_id
+                    AND n.status='ACTIVE'
+                    AND n.verified_at IS NOT NULL
+                    AND n.sms_transport='ANDROID'
+                    AND n.capabilities->>'sms_mt'='true'
+                )
                 AND (
                   CASE WHEN s.last_reset_date < CURRENT_DATE
                        THEN 0 ELSE s.daily_sms_sent END
