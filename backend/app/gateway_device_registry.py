@@ -63,6 +63,7 @@ class GatewayDeviceRegistry:
             api_base_url,
             api_mode=api_mode,
         )
+        callback = _callback_url("validation")
         device_id = str(uuid.uuid4())
         auth_cipher = encrypt_device_secret(
             auth_password,
