@@ -159,6 +159,14 @@ class GatewayCostLedger:
             )).mappings().first()
             if existing is None:
                 raise ValueError("External reference already belongs to another tenant")
+            if (
+                existing["entry_type"] != entry_type
+                or existing["direction"] != direction
+                or int(existing["amount_micropln"]) != amount_micropln
+                or existing["quantity"] != quantity
+                or existing["unit"] != unit
+            ):
+                raise ValueError("External reference was already used with different ledger values")
             return dict(existing)
         return dict(row)
 
