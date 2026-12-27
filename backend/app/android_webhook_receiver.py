@@ -169,10 +169,10 @@ class AndroidWebhookReceiver:
             )
         if event_type not in {
             "sms:received",
-            "sms:sent",
-            "sms:delivered",
-            "sms:failed",
-            "sms:cancelled",
+            "message:sent",
+            "message:delivered",
+            "message:failed",
+            "message:cancelled",
             "app:started",
             "system:ping",
         }:
