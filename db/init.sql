@@ -1273,3 +1273,40 @@ BEGIN
     END IF;
 END;
 $migration$;
+
+
+-- Repair partially installed earlier versions of migration 0010.
+-- Recover tenant ownership from the strongest available related row before
+-- making it mandatory. Unresolvable historical records abort the migration.
+UPDATE gateway_cost_ledger AS ledger
+SET tenant_id = COALESCE(
+    (SELECT message.tenant_id FROM sms_messages AS message WHERE message.id = ledger.message_id),
+    (SELECT number.tenant_id FROM number_pool AS number WHERE number.id = ledger.number_id),
+    (SELECT sim.tenant_id FROM gateway_sims AS sim WHERE sim.id = ledger.gateway_sim_id),
+    (SELECT device.tenant_id FROM gateway_devices AS device WHERE device.id = ledger.gateway_device_id)
+)
+WHERE ledger.tenant_id IS NULL;
+
+DO $repair$
+BEGIN
+    IF EXISTS (SELECT 1 FROM gateway_cost_ledger WHERE tenant_id IS NULL) THEN
+        RAISE EXCEPTION
+            'Android SIM migration cannot repair gateway_cost_ledger rows without tenant ownership';
+    END IF;
+END;
+$repair$;
+
+ALTER TABLE gateway_cost_ledger
+    ALTER COLUMN tenant_id SET NOT NULL;
+
+-- Older drafts used ON DELETE SET NULL single-column FKs. The immutable ledger
+-- now uses tenant-scoped composite FKs with RESTRICT semantics.
+ALTER TABLE gateway_cost_ledger
+    DROP CONSTRAINT IF EXISTS gateway_cost_ledger_gateway_device_id_fkey;
+ALTER TABLE gateway_cost_ledger
+    DROP CONSTRAINT IF EXISTS gateway_cost_ledger_gateway_sim_id_fkey;
+ALTER TABLE gateway_cost_ledger
+    DROP CONSTRAINT IF EXISTS gateway_cost_ledger_number_id_fkey;
+ALTER TABLE gateway_cost_ledger
+    DROP CONSTRAINT IF EXISTS gateway_cost_ledger_message_id_fkey;
+
