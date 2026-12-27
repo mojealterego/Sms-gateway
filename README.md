@@ -392,5 +392,6 @@ TEST_DATABASE_URL='postgresql+asyncpg://sms_gateway_test:sms_gateway_test_only@1
 Zakres:
 - test_postgres_concurrent_webhook_claim_and_attempt_fencing: dwa równoległe claimy tego samego eventu na PostgreSQL, blokada wiersza, lease reclaim i odrzucenie finalizacji przez starego workera.
 - test_postgres_android_mo_to_mt_submission_and_final_dlr: podpisany webhook MO przez AndroidWebhookReceiver (HMAC, inbox claim i finalizacja), zapis MO, utworzenie MT/outbox, rzeczywisty publisher RabbitMQ, trwała kolejka sms.outbound, rzeczywisty consumer i produkcyjny worker z symulowanym transportem telefonu, podpisane webhooki sms:sent oraz sms:delivered i kontrola DELIVRD.
+- test_postgres_duplicate_rabbitmq_delivery_submits_android_sms_once: dwa rzeczywiste dostarczenia tego samego trwałego joba przez RabbitMQ, produkcyjny consumer i atomowy claim PostgreSQL; sprawdza dwa odebrane delivery, dokładnie jedno wywołanie transportu, attempts=1 oraz końcowy SUBMITTED.
 
 Testy tworzą rekordy z losowymi UUID. Dane pozostają w jednorazowym kontenerze testowym; po zakończeniu usuń kontener i jego dane: docker compose -f docker-compose.integration.yml down -v.
