@@ -176,3 +176,21 @@ EXECUTE FUNCTION prevent_gateway_cost_ledger_mutation();
 COMMENT ON TABLE gateway_cost_ledger IS
     'Append-only audit ledger in PLN micro-units. Correct entries with a new ADJUSTMENT, never mutate history.';
 
+
+
+-- Idempotency at the business-row layer protects against a crash after a
+-- webhook side effect commits but before its event row reaches PROCESSED.
+ALTER TABLE sms_messages
+    ADD COLUMN IF NOT EXISTS gateway_event_id VARCHAR(128);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sms_messages_gateway_event
+    ON sms_messages (tenant_id, gateway_event_id)
+    WHERE gateway_event_id IS NOT NULL;
+
+ALTER TABLE sms_parts_dlr
+    ADD COLUMN IF NOT EXISTS gateway_event_id VARCHAR(128);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sms_parts_gateway_event
+    ON sms_parts_dlr (gateway_event_id)
+    WHERE gateway_event_id IS NOT NULL;
+
