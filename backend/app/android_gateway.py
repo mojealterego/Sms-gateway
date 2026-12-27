@@ -265,11 +265,11 @@ class AndroidGatewayProvider:
         try:
             response = await self._request("POST", path, json_body=payload)
         except AndroidGatewayError as exc:
-            if exc.http_status != 404:
+            if self.credentials.api_mode != "LOCAL" or exc.http_status != 404:
                 raise
             response = await self._request(
                 "POST",
-                self._path("message", "message"),
+                "message",
                 json_body=payload,
             )
         result = self._response_json(response)
