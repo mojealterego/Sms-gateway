@@ -1528,7 +1528,13 @@ async def _process_android_gateway_event(
     device_id: str,
     envelope: dict,
 ) -> None:
-    event_type = envelope["event"]
+    provider_event_type = envelope["event"]
+    event_type = {
+        "message:sent": "sms:sent",
+        "message:delivered": "sms:delivered",
+        "message:failed": "sms:failed",
+        "message:cancelled": "sms:cancelled",
+    }.get(provider_event_type, provider_event_type)
     provider_device_id = envelope["deviceId"]
     payload = envelope["payload"]
 
