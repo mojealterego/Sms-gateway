@@ -97,7 +97,7 @@ Backend obsługuje drugi transport SMS obok Jasmin/SMPP: capcom6/android-sms-gat
 
 ### Konfiguracja sieci i TLS
 
-- **Local API:** api_mode=LOCAL, adres bazowy musi być literalnym prywatnym IP telefonu, np. https://192.168.1.25:8080. Zwykły HTTP jest dopuszczony wyłącznie dla 127.0.0.1 w development. Dla LAN zainstaluj zaufany certyfikat serwera i dodaj odpowiednią CA do ./secrets/android-gateway/; ustaw ANDROID_GATEWAY_CA_BUNDLE=/run/secrets/android-gateway/ca.crt.
+- **Local API:** api_mode=LOCAL, adres bazowy musi być literalnym prywatnym IP telefonu, np. http://192.168.1.25:8080. Producent dokumentuje HTTP dla Local Server w LAN; używaj wyłącznie zaufanej sieci lub VPN i nigdy nie wystawiaj portu telefonu do Internetu. HTTPS jest preferowany, gdy telefon i backend ufają temu samemu certyfikatowi. W takim przypadku dodaj CA do ./secrets/android-gateway/ i ustaw ANDROID_GATEWAY_CA_BUNDLE=/run/secrets/android-gateway/ca.crt.
 - **Private API:** api_mode=PRIVATE, baza np. https://sms-gateway.example.net/api/3rdparty/v1. Host musi występować w ANDROID_GATEWAY_PRIVATE_ALLOWED_HOSTS, a identyfikator urządzenia z API producenta podaje się w provider_device_id.
 - Dla Local API dozwolone są wyłącznie adresy w ANDROID_GATEWAY_ALLOWED_CIDRS; DNS i publiczne IP są odrzucane. Private API używa HTTPS i jawnej allowlisty hostów. Redirecty HTTP są wyłączone, a trust_env=False uniemożliwia przejęcie routingu przez zmienne proxy.
 - ANDROID_GATEWAY_WEBHOOK_BASE_URL jest osobnym adresem HTTPS osiągalnym z telefonu. Wystaw tylko endpoint webhooka przez reverse proxy lub prywatny VPN; port backendu w domyślnym Compose jest związany z loopback hosta, więc sam localhost:8000 nie będzie osiągalny z Androida.
