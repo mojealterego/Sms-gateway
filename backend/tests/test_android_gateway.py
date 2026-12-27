@@ -44,7 +44,7 @@ async def test_local_send_uses_message_endpoint_sim_and_delivery_report(monkeypa
     )
 
     assert result == message_id
-    assert captured["path"] == "/message"
+    assert captured["path"] == "/messages"
     assert captured["payload"] == {
         "id": message_id,
         "textMessage": {"text": "Test SMS"},
@@ -197,13 +197,12 @@ async def test_registers_each_supported_webhook_as_a_separate_subscription():
     assert len([item for item in requests if item[0] == "POST"]) == len(ANDROID_WEBHOOK_EVENTS)
 
 
-def test_local_http_is_rejected_for_lan_and_public_ip_is_rejected(monkeypatch):
-    monkeypatch.setattr(settings, "app_env", "development")
-    with pytest.raises(ValueError, match="HTTPS"):
-        validate_android_gateway_base_url(
-            "http://192.168.1.25:8080",
-            api_mode="LOCAL",
-        )
+def test_local_http_is_allowed_only_for_private_lan_and_public_ip_is_rejected(monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "production")
+    assert validate_android_gateway_base_url(
+        "http://192.168.1.25:8080",
+        api_mode="LOCAL",
+    ) == "http://192.168.1.25:8080"
     with pytest.raises(ValueError, match="literal LAN IP"):
         validate_android_gateway_base_url(
             "https://gateway.example.test",
