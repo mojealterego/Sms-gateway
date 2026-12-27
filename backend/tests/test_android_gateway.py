@@ -201,7 +201,6 @@ async def test_private_health_uses_versioned_health_and_device_endpoints(monkeyp
     assert await provider.list_devices() == [{"id": "android-device-123"}]
     assert paths == [
         "/3rdparty/v1/health",
-        "/3rdparty/v1/health",
         "/3rdparty/v1/devices",
     ]
 
