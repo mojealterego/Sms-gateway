@@ -637,6 +637,7 @@ async def create_gateway_device(
             auth_username=payload.auth_username,
             auth_password=payload.auth_password,
             webhook_signing_key=payload.webhook_signing_key,
+            provider_device_id=payload.provider_device_id,
         )
     except (ValueError,LookupError) as exc:
         raise HTTPException(422,str(exc)) from exc
@@ -743,6 +744,7 @@ async def create_gateway_cost_entry(
             raise HTTPException(404,"Android SIM was not found")
         if payload.gateway_device_id is not None and str(sim)!=str(payload.gateway_device_id):
             raise HTTPException(422,"SIM does not belong to the supplied Android device")
+    await db.rollback()
     if payload.entry_type=="USER_CHARGE" and payload.direction!="CHARGE":
         raise HTTPException(422,"USER_CHARGE entries must use direction=CHARGE")
     if payload.entry_type in {"SIM_SUBSCRIPTION","DEVICE_PURCHASE","TOP_UP"} and payload.direction!="COST":
