@@ -320,7 +320,7 @@ class GatewayDeviceCreateRequest(APIModel):
     display_name: str = Field(min_length=1, max_length=80)
     api_mode: Literal["LOCAL", "PRIVATE"]
     api_base_url: str = Field(min_length=8, max_length=512)
-    provider_device_id: str | None = Field(default=None, min_length=1, max_length=96)
+    provider_device_id: str | None = Field(default=None, min_length=1, max_length=21)
     auth_username: str = Field(min_length=1, max_length=128)
     auth_password: str = Field(min_length=12, max_length=4096)
     webhook_signing_key: str = Field(min_length=32, max_length=256)
