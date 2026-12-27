@@ -92,3 +92,34 @@ async def test_sim_reservation_rejects_invalid_segment_count(parts):
             parts_count=parts,
         )
     db.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_release_capacity_refunds_only_same_day_reservations():
+    db = AsyncMock()
+    db.execute = AsyncMock()
+
+    await SimNumberPool().release_capacity(
+        db,
+        tenant_id="tenant-id",
+        gateway_sim_id="sim-id",
+        parts_count=3,
+    )
+
+    sql = str(db.execute.call_args.args[0])
+    assert "GREATEST(0,daily_sms_sent-:parts)" in sql
+    assert "last_reset_date=CURRENT_DATE" in sql
+    assert db.execute.call_args.kwargs == {}
+
+
+@pytest.mark.asyncio
+async def test_release_capacity_rejects_invalid_segment_count():
+    db = AsyncMock()
+    with pytest.raises(ValueError):
+        await SimNumberPool().release_capacity(
+            db,
+            tenant_id="tenant-id",
+            gateway_sim_id="sim-id",
+            parts_count=11,
+        )
+    db.execute.assert_not_called()
