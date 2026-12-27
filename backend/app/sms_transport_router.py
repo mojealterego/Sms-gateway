@@ -58,7 +58,10 @@ class SmsTransportRouter:
                 or sim["device_status"] != "ONLINE"
                 or not (sim["capabilities"] or {}).get("sms_mt", False)
                 or sim["e164_number"] != job["source_e164"]
-                or sim["phone_number"] != job["source_e164"]
+                or (
+                    sim["phone_number"] is not None
+                    and sim["phone_number"] != job["source_e164"]
+                )
             ):
                 raise AndroidGatewayError(
                     "Android SIM or verified number is no longer eligible",
