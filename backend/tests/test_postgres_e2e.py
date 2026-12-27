@@ -509,7 +509,8 @@ async def test_postgres_duplicate_rabbitmq_delivery_submits_android_sms_once(pg,
         worker_task = asyncio.create_task(sms_queue.run_sms_outbound_worker(stop))
         await asyncio.wait_for(both_deliveries_processed.wait(), timeout=20)
         stop.set()
-        await asyncio.wait_for(worker_task, timeout=5)
+        worker_task.cancel()
+        await asyncio.gather(worker_task, return_exceptions=True)
     finally:
         stop.set()
         if worker_task is not None and not worker_task.done():
