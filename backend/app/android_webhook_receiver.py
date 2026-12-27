@@ -177,6 +177,10 @@ class AndroidWebhookReceiver:
             "sms:delivered",
             "sms:failed",
             "sms:cancelled",
+            "message:sent",
+            "message:delivered",
+            "message:failed",
+            "message:cancelled",
             "app:started",
             "system:ping",
         }:
