@@ -13,12 +13,9 @@ import httpx
 from .config import settings
 
 ANDROID_WEBHOOK_EVENTS = (
+    # Register exactly one alias for each logical state. Subscribing to both
+    # sms:* and message:* would create duplicate deliveries for one provider event.
     "sms:received",
-    "message:sent",
-    "message:delivered",
-    "message:failed",
-    "message:cancelled",
-    # Legacy aliases supported by older app releases.
     "sms:sent",
     "sms:delivered",
     "sms:failed",
