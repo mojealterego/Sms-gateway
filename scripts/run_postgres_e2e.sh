@@ -3,8 +3,8 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 COMPOSE_FILE="$ROOT_DIR/docker-compose.integration.yml"
-PYTHON_BIN="\${PYTHON_BIN:-python3}"
-ARTIFACT_ROOT="\${E2E_ARTIFACT_DIR:-$ROOT_DIR/.e2e-results}"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+ARTIFACT_ROOT="${E2E_ARTIFACT_DIR:-$ROOT_DIR/.e2e-results}"
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 RUN_DIR="$ARTIFACT_ROOT/postgres-e2e-$RUN_ID"
 mkdir -p "$RUN_DIR"
@@ -21,13 +21,13 @@ cleanup() {
     trap - EXIT
 
     if (( STACK_ATTEMPTED )); then
-        "\${COMPOSE[@]}" ps -a > "$RUN_DIR/compose-ps.txt" 2>&1 || true
-        "\${COMPOSE[@]}" logs --no-color --timestamps > "$RUN_DIR/compose.log" 2>&1 || true
+        "${COMPOSE[@]}" ps -a > "$RUN_DIR/compose-ps.txt" 2>&1 || true
+        "${COMPOSE[@]}" logs --no-color --timestamps > "$RUN_DIR/compose.log" 2>&1 || true
 
-        if [[ "\${KEEP_TEST_INFRA:-0}" == "1" ]]; then
+        if [[ "${KEEP_TEST_INFRA:-0}" == "1" ]]; then
             log "KEEP_TEST_INFRA=1: pozostawiam izolowane kontenery do diagnostyki."
         else
-            if ! "\${COMPOSE[@]}" down -v --remove-orphans > "$RUN_DIR/compose-down.log" 2>&1; then
+            if ! "${COMPOSE[@]}" down -v --remove-orphans > "$RUN_DIR/compose-down.log" 2>&1; then
                 log "UWAGA: sprzątanie Compose nie powiodło się; sprawdź $RUN_DIR/compose-down.log"
                 if (( exit_code == 0 )); then
                     exit_code=1
@@ -96,13 +96,13 @@ if ! docker compose -f "$COMPOSE_FILE" config --quiet; then
 fi
 
 STACK_ATTEMPTED=1
-"\${COMPOSE[@]}" down -v --remove-orphans > "$RUN_DIR/compose-preclean.log" 2>&1 || true
-"\${COMPOSE[@]}" pull
-"\${COMPOSE[@]}" up -d --wait
+"${COMPOSE[@]}" down -v --remove-orphans > "$RUN_DIR/compose-preclean.log" 2>&1 || true
+"${COMPOSE[@]}" pull
+"${COMPOSE[@]}" up -d --wait
 
 {
     printf 'compose_services:\n'
-    "\${COMPOSE[@]}" ps -a
+    "${COMPOSE[@]}" ps -a
     printf '\nimage_digests:\n'
     for image in postgres:17-alpine rabbitmq:3.13-alpine; do
         docker image inspect --format '{{.RepoTags}} | {{.Id}} | {{json .RepoDigests}}' "$image"
@@ -125,4 +125,36 @@ if (( pipeline_status != 0 )); then
     exit "$pipeline_status"
 fi
 
-log "Pytest zakończył się kodem 0. Wynik O-00 wymaga potwierdzenia, że uruchomiono wszystkie cztery testy bez skip."
+if ! "$PYTHON_BIN" - "$RUN_DIR/pytest.log" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+lines = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
+summaries = [
+    line.strip()
+    for line in lines
+    if re.search(r"\\b\\d+\\s+(?:passed|failed|skipped|error|xfailed|xpassed)\\b", line)
+]
+if not summaries:
+    print("Missing pytest summary; refusing to mark O-00 as passed.")
+    sys.exit(1)
+
+summary = summaries[-1]
+categories = ("passed", "failed", "skipped", "error", "xfailed", "xpassed")
+counts = {
+    category: sum(int(value) for value in re.findall(rf"\\b(\\d+)\\s+{category}\\b", summary))
+    for category in categories
+}
+print("pytest_summary=" + summary)
+print("pytest_counts=" + repr(counts))
+if counts["passed"] != 4 or any(counts[key] for key in categories if key != "passed"):
+    print("Expected exactly 4 passed and 0 skipped/failed/errors/xfail/xpass.")
+    sys.exit(1)
+PY
+then
+    log "O-00 NIEZALICZONE: oczekiwano dokładnie 4 passed i 0 skipped."
+    exit 1
+fi
+
+log "Potwierdzono: wszystkie cztery testy PostgreSQL/RabbitMQ przeszły bez skip."
