@@ -1597,14 +1597,6 @@ async def _process_android_gateway_event(
         return
 
     if event_type == "sms:received":
-        try:
-            sim_number = int(payload["simNumber"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise AndroidWebhookError(
-                "Android inbound SMS is missing a valid SIM number",
-                http_status=422,
-                error_code="ANDROID_MO_SIM_NUMBER_INVALID",
-            ) from exc
         message_value = payload.get("message")
         if isinstance(message_value, dict):
             content = message_value.get("text", message_value.get("body"))
@@ -1612,7 +1604,7 @@ async def _process_android_gateway_event(
             content = message_value
         else:
             content = payload.get("text")
-        sender = payload.get("sender") or payload.get("phoneNumber")
+        sender = payload.get("sender")
         recipient = payload.get("recipient")
 
         if not isinstance(sender, str) or not isinstance(content, str) or not content:
@@ -1622,15 +1614,72 @@ async def _process_android_gateway_event(
                 error_code="ANDROID_MO_PAYLOAD_INVALID",
             )
 
-        async with SessionLocal() as db:
-            sim = await gateway_device_registry.resolve_sim(
-                db,
-                device_id=device_id,
-                sim_number=sim_number,
+        try:
+            requested_sim_number = payload.get("simNumber")
+            sim_number = int(requested_sim_number) if requested_sim_number is not None else None
+        except (TypeError, ValueError) as exc:
+            raise AndroidWebhookError(
+                "Android inbound SMS has an invalid SIM number",
+                http_status=422,
+                error_code="ANDROID_MO_SIM_NUMBER_INVALID",
+            ) from exc
+        if sim_number is not None and not 1 <= sim_number <= 3:
+            raise AndroidWebhookError(
+                "Android inbound SMS SIM number is outside the supported range",
+                http_status=422,
+                error_code="ANDROID_MO_SIM_NUMBER_INVALID",
             )
+
+        async with SessionLocal() as db:
+            if sim_number is not None:
+                sim = await gateway_device_registry.resolve_sim(
+                    db,
+                    device_id=device_id,
+                    sim_number=sim_number,
+                )
+            else:
+                # The Android API allows a null SIM number. Resolve only when
+                # recipient MSISDN or a single eligible SIM makes the route unique.
+                result = await db.execute(text("""
+                  SELECT s.id AS gateway_sim_id,s.tenant_id,s.phone_number,
+                         s.status AS sim_status,d.status AS device_status,
+                         n.id AS number_id,n.e164_number,n.status AS number_status,
+                         n.verified_at,n.capabilities,n.sms_transport
+                  FROM gateway_sims s
+                  JOIN gateway_devices d ON d.id=s.gateway_device_id
+                  JOIN number_pool n ON n.gateway_sim_id=s.id
+                  WHERE s.gateway_device_id=CAST(:device AS uuid)
+                    AND s.tenant_id=CAST(:tenant AS uuid)
+                    AND d.tenant_id=CAST(:tenant AS uuid)
+                    AND n.tenant_id=CAST(:tenant AS uuid)
+                    AND s.status='ACTIVE'
+                    AND d.status='ONLINE'
+                    AND n.status='ACTIVE'
+                    AND n.verified_at IS NOT NULL
+                    AND n.capabilities->>'sms_mo'='true'
+                    AND (
+                      :recipient IS NULL
+                      OR COALESCE(s.phone_number,n.e164_number)=:recipient
+                      OR n.e164_number=:recipient
+                    )
+                  ORDER BY s.sim_number
+                  LIMIT 2
+                """),{
+                    "device":device_id,
+                    "tenant":tenant_id,
+                    "recipient":recipient.strip() if isinstance(recipient,str) and recipient.strip() else None,
+                })
+                matches=result.mappings().all()
+                sim=matches[0] if len(matches)==1 else None
+                if len(matches)>1:
+                    raise AndroidWebhookError(
+                        "Android MO did not identify a unique SIM slot",
+                        http_status=409,
+                        error_code="ANDROID_MO_SIM_AMBIGUOUS",
+                    )
         if sim is None:
             raise AndroidWebhookError(
-                "Android inbound SMS references an unknown SIM",
+                "Android inbound SMS references an unknown or ambiguous SIM",
                 http_status=503,
                 error_code="ANDROID_MO_SIM_NOT_SYNCED",
             )
@@ -1640,7 +1689,20 @@ async def _process_android_gateway_event(
                 http_status=403,
                 error_code="ANDROID_MO_TENANT_MISMATCH",
             )
-        sim_number_e164 = sim["phone_number"] or sim.get("e164_number")
+        if (
+            sim["sim_status"] != "ACTIVE"
+            or sim["device_status"] != "ONLINE"
+            or sim["number_status"] != "ACTIVE"
+            or sim["verified_at"] is None
+            or sim["sms_transport"] != "ANDROID"
+            or not (sim["capabilities"] or {}).get("sms_mo",False)
+        ):
+            raise AndroidWebhookError(
+                "Android SIM and assigned number are not active, verified and MO-capable",
+                http_status=503,
+                error_code="ANDROID_MO_NUMBER_NOT_READY",
+            )
+        sim_number_e164 = sim["phone_number"] or sim["e164_number"]
         if not isinstance(sim_number_e164, str):
             raise AndroidWebhookError(
                 "Android SIM has no configured E.164 number",
@@ -1650,6 +1712,7 @@ async def _process_android_gateway_event(
         destination = recipient.strip() if isinstance(recipient, str) and recipient.strip() else sim_number_e164
         try:
             destination = normalize_e164_pl(destination)
+            sim_number_e164 = normalize_e164_pl(sim_number_e164)
             sender = normalize_e164_pl(sender)
         except HTTPException as exc:
             raise AndroidWebhookError(
