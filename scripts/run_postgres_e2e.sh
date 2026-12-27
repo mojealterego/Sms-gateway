@@ -126,26 +126,31 @@ if (( pipeline_status != 0 )); then
 fi
 
 if ! "$PYTHON_BIN" - "$RUN_DIR/pytest.log" <<'PY'
-import re
 import sys
 from pathlib import Path
 
+categories = ("passed", "failed", "skipped", "error", "xfailed", "xpassed")
 lines = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
-summaries = [
-    line.strip()
-    for line in lines
-    if re.search(r"\\b\\d+\\s+(?:passed|failed|skipped|error|xfailed|xpassed)\\b", line)
-]
+
+def is_summary(line):
+    parts = line.replace(",", "").split()
+    return any(
+        parts[index].isdigit() and parts[index + 1] in categories
+        for index in range(len(parts) - 1)
+    )
+
+summaries = [line.strip() for line in lines if is_summary(line)]
 if not summaries:
     print("Missing pytest summary; refusing to mark O-00 as passed.")
     sys.exit(1)
 
 summary = summaries[-1]
-categories = ("passed", "failed", "skipped", "error", "xfailed", "xpassed")
-counts = {
-    category: sum(int(value) for value in re.findall(rf"\\b(\\d+)\\s+{category}\\b", summary))
-    for category in categories
-}
+parts = summary.replace(",", "").split()
+counts = {category: 0 for category in categories}
+for index, item in enumerate(parts[:-1]):
+    if item.isdigit() and parts[index + 1] in counts:
+        counts[parts[index + 1]] += int(item)
+
 print("pytest_summary=" + summary)
 print("pytest_counts=" + repr(counts))
 if counts["passed"] != 4 or any(counts[key] for key in categories if key != "passed"):
