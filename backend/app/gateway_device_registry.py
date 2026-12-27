@@ -55,7 +55,10 @@ class GatewayDeviceRegistry:
         if len(webhook_signing_key) < 32 or len(webhook_signing_key) > 256:
             raise ValueError("Android webhook signing key must contain 32-256 characters")
 
-        normalized_url = validate_android_gateway_base_url(api_base_url)
+        normalized_url = validate_android_gateway_base_url(
+            api_base_url,
+            api_mode=api_mode,
+        )
         device_id = str(uuid.uuid4())
         auth_cipher = encrypt_device_secret(
             auth_password,
