@@ -20,20 +20,29 @@ class FakeResult:
     def mappings(self):
         return FakeMappings(self.row)
 
+    def scalar_one_or_none(self):
+        if isinstance(self.row, dict):
+            return self.row.get("id")
+        return self.row
+
 
 @pytest.mark.asyncio
 async def test_sim_reservation_is_atomic_and_returns_the_selected_slot():
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=FakeResult({
-        "id": "sim-id",
-        "gateway_device_id": "device-id",
-        "sim_number": 2,
-        "phone_number": "+48500100200",
-        "daily_sms_cap": 500,
-        "daily_sms_sent": 12,
-        "sms_cost_micropln": 300,
-        "monthly_cost_micropln": 20000000,
-    }))
+    db.execute = AsyncMock(side_effect=[
+        FakeResult({"gateway_device_id": "device-id"}),
+        FakeResult({"id": "device-id"}),
+        FakeResult({
+            "id": "sim-id",
+            "gateway_device_id": "device-id",
+            "sim_number": 2,
+            "phone_number": "+48500100200",
+            "daily_sms_cap": 500,
+            "daily_sms_sent": 12,
+            "sms_cost_micropln": 300,
+            "monthly_cost_micropln": 20000000,
+        }),
+    ])
 
     result = await SimNumberPool().reserve_capacity(
         db,
@@ -48,6 +57,9 @@ async def test_sim_reservation_is_atomic_and_returns_the_selected_slot():
     assert "UPDATE gateway_sims" in sql
     assert "d.status='ONLINE'" in sql
     assert "s.daily_sms_cap" in sql
+    assert "n.verified_at IS NOT NULL" in sql
+    assert "n.capabilities->>'sms_mt'='true'" in sql
+    assert db.execute.await_count == 3
 
 
 @pytest.mark.asyncio
