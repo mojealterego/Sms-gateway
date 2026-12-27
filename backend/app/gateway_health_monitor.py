@@ -35,6 +35,7 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
         device_id = str(device["id"])
         tenant_id = str(device["tenant_id"])
         registered: list[str] = []
+        reachable = False
         try:
             async with SessionLocal() as db:
                 credentials = await gateway_device_registry.get_credentials(
@@ -115,7 +116,7 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                       SET status=:status,
                           last_health_check_at=now(),
                           last_seen_at=CASE WHEN :reachable THEN now() ELSE last_seen_at END,
-                          last_health_ok_at=CASE WHEN :reachable THEN now() ELSE last_health_ok_at END,
+                          last_health_ok_at=CASE WHEN :healthy THEN now() ELSE last_health_ok_at END,
                           last_error_code=:error,
                           registered_webhooks=CAST(:events AS jsonb),
                           updated_at=now()
