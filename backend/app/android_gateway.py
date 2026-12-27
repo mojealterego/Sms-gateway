@@ -318,6 +318,28 @@ class AndroidGatewayProvider:
         existing = await self.list_webhooks()
         registered: list[str] = []
         path = self._path("webhooks", "webhooks")
+
+        # Remove only legacy aliases created by our earlier adapter versions.
+        # Keeping message:* beside sms:* can double-count multipart DLR callbacks.
+        legacy_aliases = {
+            "message:sent": "sms:sent",
+            "message:delivered": "sms:delivered",
+            "message:failed": "sms:failed",
+            "message:cancelled": "sms:cancelled",
+        }
+        for row in existing:
+            legacy_event = row.get("event")
+            if legacy_event not in legacy_aliases:
+                continue
+            legacy_id = android_webhook_id(device_id, legacy_event)
+            if row.get("id") != legacy_id or row.get("url") != callback_url:
+                continue
+            if (
+                self.credentials.api_mode == "PRIVATE"
+                and row.get("deviceId") != self.credentials.provider_device_id
+            ):
+                continue
+            await self._request("DELETE", f"webhooks/{legacy_id}")
         for event_type in ANDROID_WEBHOOK_EVENTS:
             webhook_id = android_webhook_id(device_id, event_type)
             if any(
