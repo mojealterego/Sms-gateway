@@ -59,3 +59,18 @@ def decrypt_device_secret(ciphertext: bytes, *, context: str) -> str:
         return plaintext.decode("utf-8")
     except Exception as exc:
         raise GatewayCredentialError("Stored Android credential cannot be decrypted") from exc
+
+
+def fingerprint_device_identifier(value: str, *, context: str) -> str:
+    """HMAC fingerprint for low-entropy identifiers such as SIM ICCIDs."""
+    import hashlib
+    import hmac
+
+    if not isinstance(value, str) or not value or len(value) > 256:
+        raise GatewayCredentialError("Device identifier is invalid")
+    key = _encryption_key()
+    return hmac.new(
+        key,
+        context.encode("utf-8") + b"\x00" + value.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
