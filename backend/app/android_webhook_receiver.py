@@ -159,9 +159,9 @@ class AndroidWebhookReceiver:
             not isinstance(provider_event_id, str)
             or not 1 <= len(provider_event_id) <= 128
             or not isinstance(webhook_id, str)
-            or not 1 <= len(webhook_id) <= 128
+            or not 1 <= len(webhook_id) <= 36
             or not isinstance(provider_device_id, str)
-            or not 1 <= len(provider_device_id) <= 96
+            or not 1 <= len(provider_device_id) <= 21
             or not isinstance(event_type, str)
             or len(event_type) > 48
             or not isinstance(payload, dict)
