@@ -9,6 +9,7 @@ from app.android_gateway import (
     AndroidGatewayCredentials,
     AndroidGatewayError,
     AndroidGatewayProvider,
+    android_webhook_id,
     validate_android_gateway_base_url,
 )
 from app.config import settings
@@ -136,6 +137,93 @@ def test_event_subscriptions_cover_current_and_legacy_android_statuses():
         "00000000-0000-4000-8000-000000000001",
         event,
     )) <= 36 for event in ANDROID_WEBHOOK_EVENTS)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("health_value", "expected"),
+    [
+        ("pass", "pass"),
+        ("warn", "warn"),
+        ("fail", "fail"),
+    ],
+)
+async def test_local_health_status_preserves_vendor_pass_warn_fail(
+    health_value,
+    expected,
+):
+    paths = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, json={"status": health_value})
+
+    provider = AndroidGatewayProvider(
+        AndroidGatewayCredentials(
+            base_url="https://192.168.1.25:8080",
+            api_mode="LOCAL",
+            username="user",
+            password="password-long-enough",
+        ),
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert await provider.health_status() == expected
+    assert paths == ["/health"]
+    assert await provider.health() is (expected == "pass")
+
+
+@pytest.mark.asyncio
+async def test_private_health_uses_versioned_health_and_device_endpoints(monkeypatch):
+    monkeypatch.setattr(settings, "android_gateway_private_allowed_hosts", "gateway.example.test")
+    paths = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/3rdparty/v1/health":
+            return httpx.Response(200, json={"status": "pass"})
+        if request.url.path == "/3rdparty/v1/devices":
+            return httpx.Response(200, json=[{"id": "android-device-123"}])
+        return httpx.Response(404)
+
+    provider = AndroidGatewayProvider(
+        AndroidGatewayCredentials(
+            base_url="https://gateway.example.test/3rdparty/v1",
+            api_mode="PRIVATE",
+            username="private-user",
+            password="private-password-long",
+            provider_device_id="android-device-123",
+        ),
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert await provider.health_status() == "pass"
+    assert await provider.list_devices() == [{"id": "android-device-123"}]
+    assert paths == [
+        "/3rdparty/v1/health",
+        "/3rdparty/v1/health",
+        "/3rdparty/v1/devices",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_device_inventory_rejects_malformed_response():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"devices": "not-an-array"})
+
+    provider = AndroidGatewayProvider(
+        AndroidGatewayCredentials(
+            base_url="https://192.168.1.25:8080",
+            api_mode="LOCAL",
+            username="user",
+            password="password-long-enough",
+        ),
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(AndroidGatewayError) as error:
+        await provider.list_devices()
+    assert error.value.error_code == "ANDROID_DEVICE_LIST_INVALID"
 
 
 @pytest.mark.asyncio
