@@ -81,6 +81,7 @@ class Settings(BaseSettings):
 
     # Android SIM gateway. Local mode talks directly to private device IPs.
     android_gateway_allowed_cidrs: str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    android_gateway_private_allowed_hosts: str = ""
     android_gateway_webhook_base_url: str = ""
     android_gateway_credentials_encryption_key: SecretStr = SecretStr("")
     android_gateway_webhook_max_age_seconds: int = Field(default=300, ge=30, le=900)
@@ -188,6 +189,19 @@ class Settings(BaseSettings):
             if not parsed.is_global:
                 raise ValueError("PUBLIC_IP must be globally routable")
         return value
+
+    @field_validator("android_gateway_private_allowed_hosts")
+    @classmethod
+    def validate_android_gateway_private_allowed_hosts(cls, value: str) -> str:
+        import re
+        hosts = [item.strip().lower() for item in value.split(",") if item.strip()]
+        for host in hosts:
+            if len(host) > 253 or not re.fullmatch(
+                r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",
+                host,
+            ):
+                raise ValueError("ANDROID_GATEWAY_PRIVATE_ALLOWED_HOSTS contains an invalid hostname")
+        return ",".join(hosts)
 
     @field_validator("android_gateway_webhook_base_url")
     @classmethod
