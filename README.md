@@ -168,9 +168,10 @@ Wszystkie kwoty zapisujemy jako całkowite mikro-PLN: **1 PLN = 1 000 000 microP
 - Koszty abonamentu, zakupu telefonu, doładowania i korekty dodasz przez POST /v1/gateways/costs; cennik tenantów przez PUT /v1/gateways/pricing; zestawienie przez GET /v1/gateways/costs.
 - Ledger jedynie ewidencjonuje należności. Nie pobiera płatności, nie ma integracji z bankiem ani PSP i nie zastępuje fakturowania.
 
-### Migracja istniejącej bazy
+### Migracja bazy danych
 
-Dla istniejącego wolumenu PostgreSQL uruchom migrację ręcznie po backupie (init scripts nie uruchamiają się ponownie):
+- **Nowa instalacja:** schema Android SIM Gateway jest dołączona do `db/init.sql` i zostanie utworzona automatycznie przy pierwszym uruchomieniu PostgreSQL na pustym wolumenie.
+- **Istniejący wolumen:** init scripts nie uruchamiają się ponownie. Wykonaj backup i uruchom migrację `0010` ręcznie:
 
 ~~~bash
 docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
