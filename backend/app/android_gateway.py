@@ -283,32 +283,12 @@ class AndroidGatewayProvider:
         return registered
 
     async def health(self) -> bool:
-        if self.credentials.api_mode == "LOCAL":
-            paths = ("health", "devices")
-        else:
-            origin = urlsplit(self.base_url)
-            paths = (
-                f"{origin.scheme}://{origin.netloc}/health/ready",
-                f"{origin.scheme}://{origin.netloc}/health",
-            )
-        for path in paths:
-            try:
-                if path.startswith("http"):
-                    url = path
-                    async with httpx.AsyncClient(
-                        auth=self._auth,
-                        timeout=httpx.Timeout(self.timeout_seconds),
-                        follow_redirects=False,
-                        transport=self.transport,
-                        trust_env=False,
-                    ) as client:
-                        response = await client.get(url, headers={"Accept": "application/json"})
-                    if response.status_code < 400:
-                        return True
-                else:
-                    await self._request("GET", path)
-                    return True
-            except AndroidGatewayError:
-                continue
-        return False
+        try:
+            response = await self._request("GET", self._path("devices", "devices"))
+            if not response.content:
+                return response.status_code in {200, 204}
+            value = response.json()
+            return isinstance(value, (dict, list))
+        except (AndroidGatewayError, ValueError, json.JSONDecodeError):
+            return False
 
