@@ -1,0 +1,350 @@
+"""Tenant-scoped registry for Android gateway devices and SIM inventory."""
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import re
+import secrets
+import uuid
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .android_gateway import (
+    ANDROID_WEBHOOK_EVENTS,
+    AndroidGatewayCredentials,
+    AndroidGatewayProvider,
+    validate_android_gateway_base_url,
+)
+from .config import settings
+from .gateway_crypto import decrypt_device_secret, encrypt_device_secret
+
+E164_PL = re.compile(r"^\+48[1-9][0-9]{8}$")
+
+
+def _callback_url(device_id: str) -> str:
+    base = settings.android_gateway_webhook_base_url.strip().rstrip("/")
+    if not base:
+        raise ValueError("ANDROID_GATEWAY_WEBHOOK_BASE_URL must be configured before registering devices")
+    return f"{base}/internal/android/webhooks/{device_id}"
+
+
+class GatewayDeviceRegistry:
+    async def create_device(
+        self,
+        db: AsyncSession,
+        *,
+        tenant_id: str,
+        display_name: str,
+        api_mode: str,
+        api_base_url: str,
+        auth_username: str,
+        auth_password: str,
+        webhook_signing_key: str,
+    ) -> dict[str, Any]:
+        if api_mode not in {"LOCAL", "PRIVATE"}:
+            raise ValueError("api_mode must be LOCAL or PRIVATE")
+        if not display_name.strip() or len(display_name) > 80:
+            raise ValueError("display_name must contain 1-80 characters")
+        if not auth_username or len(auth_username) > 128:
+            raise ValueError("Android Basic Auth username is required")
+        if len(auth_password) < 12:
+            raise ValueError("Android Basic Auth password must contain at least 12 characters")
+        if len(webhook_signing_key) < 32 or len(webhook_signing_key) > 256:
+            raise ValueError("Android webhook signing key must contain 32-256 characters")
+
+        normalized_url = validate_android_gateway_base_url(api_base_url)
+        device_id = str(uuid.uuid4())
+        auth_cipher = encrypt_device_secret(
+            auth_password,
+            context=f"gateway:{tenant_id}:{device_id}:basic-auth",
+        )
+        webhook_cipher = encrypt_device_secret(
+            webhook_signing_key,
+            context=f"gateway:{tenant_id}:{device_id}:webhook-hmac",
+        )
+
+        async with db.begin():
+            await db.execute(
+                text("""
+                  INSERT INTO gateway_devices(
+                    id,tenant_id,display_name,api_mode,api_base_url,auth_username,
+                    auth_password_ciphertext,webhook_signing_key_ciphertext,status
+                  )
+                  VALUES(
+                    CAST(:id AS uuid),CAST(:tenant AS uuid),:name,:mode,:url,:username,
+                    :auth_cipher,:webhook_cipher,'PENDING'
+                  )
+                """),
+                {
+                    "id": device_id,
+                    "tenant": tenant_id,
+                    "name": display_name.strip(),
+                    "mode": api_mode,
+                    "url": normalized_url,
+                    "username": auth_username,
+                    "auth_cipher": auth_cipher,
+                    "webhook_cipher": webhook_cipher,
+                },
+            )
+
+        callback = _callback_url(device_id)
+        credentials = AndroidGatewayCredentials(
+            base_url=normalized_url,
+            api_mode=api_mode,
+            username=auth_username,
+            password=auth_password,
+        )
+        provider = AndroidGatewayProvider(credentials)
+        registered: list[str] = []
+        registration_error: str | None = None
+        try:
+            registered = await provider.register_webhooks(callback, device_id=device_id)
+        except Exception as exc:
+            registration_error = (
+                exc.error_code if hasattr(exc, "error_code") else "WEBHOOK_REGISTRATION_FAILED"
+            )
+
+        async with db.begin():
+            await db.execute(
+                text("""
+                  UPDATE gateway_devices
+                  SET registered_webhooks=CAST(:events AS jsonb),
+                      last_error_code=:error,
+                      updated_at=now()
+                  WHERE id=CAST(:id AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+                """),
+                {
+                    "events": __import__("json").dumps(registered),
+                    "error": registration_error,
+                    "id": device_id,
+                    "tenant": tenant_id,
+                },
+            )
+
+        return {
+            "id": device_id,
+            "display_name": display_name.strip(),
+            "api_mode": api_mode,
+            "status": "PENDING" if registration_error else "OFFLINE",
+            "callback_url": callback,
+            "registered_webhooks": registered,
+            "registration_error_code": registration_error,
+        }
+
+    async def get_credentials(
+        self,
+        db: AsyncSession,
+        *,
+        tenant_id: str,
+        device_id: str,
+    ) -> AndroidGatewayCredentials:
+        row = (await db.execute(
+            text("""
+              SELECT id,api_mode,api_base_url,auth_username,auth_password_ciphertext,
+                     provider_device_id,status
+              FROM gateway_devices
+              WHERE id=CAST(:id AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+            """),
+            {"id": device_id, "tenant": tenant_id},
+        )).mappings().first()
+        if row is None:
+            raise LookupError("Android gateway device not found")
+        if row["status"] in {"DISABLED", "QUARANTINE"}:
+            raise LookupError("Android gateway device is not eligible")
+        password = decrypt_device_secret(
+            row["auth_password_ciphertext"],
+            context=f"gateway:{tenant_id}:{device_id}:basic-auth",
+        )
+        return AndroidGatewayCredentials(
+            base_url=row["api_base_url"],
+            api_mode=row["api_mode"],
+            username=row["auth_username"],
+            password=password,
+            provider_device_id=row["provider_device_id"],
+        )
+
+    async def get_webhook_signing_key(
+        self,
+        db: AsyncSession,
+        *,
+        tenant_id: str,
+        device_id: str,
+    ) -> tuple[str, str | None]:
+        row = (await db.execute(
+            text("""
+              SELECT webhook_signing_key_ciphertext,provider_device_id,status
+              FROM gateway_devices
+              WHERE id=CAST(:id AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+            """),
+            {"id": device_id, "tenant": tenant_id},
+        )).mappings().first()
+        if row is None:
+            raise LookupError("Android gateway device not found")
+        key = decrypt_device_secret(
+            row["webhook_signing_key_ciphertext"],
+            context=f"gateway:{tenant_id}:{device_id}:webhook-hmac",
+        )
+        return key, row["provider_device_id"]
+
+    async def list_devices(self, db: AsyncSession, *, tenant_id: str) -> list[dict[str, Any]]:
+        rows = (await db.execute(
+            text("""
+              SELECT d.id,d.display_name,d.api_mode,d.status,d.provider_device_id,
+                     d.last_seen_at,d.last_health_check_at,d.last_health_ok_at,
+                     d.last_error_code,d.registered_webhooks,d.created_at,
+                     COUNT(s.id) AS sim_count
+              FROM gateway_devices d
+              LEFT JOIN gateway_sims s ON s.gateway_device_id=d.id
+              WHERE d.tenant_id=CAST(:tenant AS uuid)
+              GROUP BY d.id
+              ORDER BY d.created_at DESC,d.id
+              LIMIT 200
+            """),
+            {"tenant": tenant_id},
+        )).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def list_sims(self, db: AsyncSession, *, tenant_id: str) -> list[dict[str, Any]]:
+        rows = (await db.execute(
+            text("""
+              SELECT s.id,s.gateway_device_id,d.display_name AS device_name,
+                     s.sim_number,s.slot_index,s.phone_number,s.carrier_name,
+                     s.iccid_last4,s.status,s.daily_sms_cap,s.daily_sms_sent,
+                     s.monthly_cost_micropln,s.sms_cost_micropln,s.last_seen_at,
+                     n.id AS number_id,n.status AS number_status,n.verified_at
+              FROM gateway_sims s
+              JOIN gateway_devices d ON d.id=s.gateway_device_id
+              LEFT JOIN number_pool n ON n.gateway_sim_id=s.id
+              WHERE s.tenant_id=CAST(:tenant AS uuid)
+              ORDER BY d.display_name,s.sim_number
+              LIMIT 500
+            """),
+            {"tenant": tenant_id},
+        )).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def sync_sim_cards(
+        self,
+        db: AsyncSession,
+        *,
+        tenant_id: str,
+        device_id: str,
+        provider_device_id: str,
+        sim_cards: list[dict[str, Any]],
+    ) -> int:
+        if not isinstance(sim_cards, list) or len(sim_cards) > 3:
+            raise ValueError("simCards must contain at most three entries")
+        async with db.begin():
+            device = (await db.execute(
+                text("""
+                  SELECT id,provider_device_id,status
+                  FROM gateway_devices
+                  WHERE id=CAST(:id AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+                  FOR UPDATE
+                """),
+                {"id": device_id, "tenant": tenant_id},
+            )).mappings().first()
+            if device is None:
+                raise LookupError("Android gateway device not found")
+            if device["provider_device_id"] and device["provider_device_id"] != provider_device_id:
+                raise ValueError("Android provider device identity changed")
+            await db.execute(
+                text("""
+                  UPDATE gateway_devices
+                  SET provider_device_id=:provider_id,status='ONLINE',
+                      last_seen_at=now(),last_health_ok_at=now(),
+                      last_error_code=NULL,updated_at=now()
+                  WHERE id=CAST(:id AS uuid)
+                """),
+                {"provider_id": provider_device_id, "id": device_id},
+            )
+            active_numbers: list[int] = []
+            for card in sim_cards:
+                if not isinstance(card, dict):
+                    continue
+                try:
+                    sim_number = int(card["simNumber"])
+                    slot_index = int(card.get("slotIndex", sim_number - 1))
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if not 1 <= sim_number <= 3 or not 0 <= slot_index <= 2:
+                    continue
+                active_numbers.append(sim_number)
+                raw_phone = card.get("phoneNumber")
+                phone = raw_phone.strip() if isinstance(raw_phone, str) else None
+                if phone and not E164_PL.fullmatch(phone):
+                    phone = None
+                raw_iccid = card.get("iccid")
+                iccid_last4 = (
+                    re.sub(r"\D", "", raw_iccid)[-4:]
+                    if isinstance(raw_iccid, str) and len(re.sub(r"\D", "", raw_iccid)) >= 4
+                    else None
+                )
+                carrier = card.get("carrierName")
+                carrier = carrier.strip()[:80] if isinstance(carrier, str) and carrier.strip() else None
+                await db.execute(
+                    text("""
+                      INSERT INTO gateway_sims(
+                        tenant_id,gateway_device_id,sim_number,slot_index,phone_number,
+                        carrier_name,iccid_last4,status,last_seen_at,updated_at
+                      )
+                      VALUES(
+                        CAST(:tenant AS uuid),CAST(:device AS uuid),:sim,:slot,:phone,
+                        :carrier,:iccid,'ACTIVE',now(),now()
+                      )
+                      ON CONFLICT(gateway_device_id,sim_number)
+                      DO UPDATE SET
+                        slot_index=EXCLUDED.slot_index,
+                        phone_number=COALESCE(EXCLUDED.phone_number,gateway_sims.phone_number),
+                        carrier_name=COALESCE(EXCLUDED.carrier_name,gateway_sims.carrier_name),
+                        iccid_last4=COALESCE(EXCLUDED.iccid_last4,gateway_sims.iccid_last4),
+                        status='ACTIVE',last_seen_at=now(),updated_at=now()
+                    """),
+                    {
+                        "tenant": tenant_id,
+                        "device": device_id,
+                        "sim": sim_number,
+                        "slot": slot_index,
+                        "phone": phone,
+                        "carrier": carrier,
+                        "iccid": iccid_last4,
+                    },
+                )
+            if active_numbers:
+                await db.execute(
+                    text("""
+                      UPDATE gateway_sims
+                      SET status='OFFLINE',updated_at=now()
+                      WHERE gateway_device_id=CAST(:device AS uuid)
+                        AND sim_number <> ALL(:active)
+                        AND status='ACTIVE'
+                    """),
+                    {"device": device_id, "active": active_numbers},
+                )
+        return len(active_numbers)
+
+    async def resolve_sim(
+        self,
+        db: AsyncSession,
+        *,
+        device_id: str,
+        sim_number: int,
+    ) -> dict[str, Any] | None:
+        return (await db.execute(
+            text("""
+              SELECT s.id AS gateway_sim_id,s.tenant_id,s.phone_number,s.status,
+                     n.id AS number_id,n.e164_number,n.status AS number_status,
+                     n.verified_at,n.capabilities,n.sms_transport
+              FROM gateway_sims s
+              LEFT JOIN number_pool n ON n.gateway_sim_id=s.id
+              WHERE s.gateway_device_id=CAST(:device AS uuid)
+                AND s.sim_number=:sim
+              LIMIT 1
+            """),
+            {"device": device_id, "sim": sim_number},
+        )).mappings().first()
+
+
+gateway_device_registry = GatewayDeviceRegistry()
