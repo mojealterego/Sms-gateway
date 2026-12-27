@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import reveal_secret,settings
 from .android_gateway import ANDROID_WEBHOOK_EVENTS
+from .android_webhook_payload import normalize_android_failure_reason
 from .android_webhook_receiver import AndroidWebhookError,android_webhook_receiver
 from .gateway_device_registry import gateway_device_registry
 from .gateway_cost_ledger import gateway_cost_ledger
@@ -2044,11 +2045,8 @@ async def _process_android_gateway_event(
                                 },
                             )
                             if part_states_now is not None:
-                                reason = payload.get("reason")
-                                reason_text = (
-                                    str(reason).replace("\\x00", "")[:32]
-                                    if reason is not None
-                                    else "ANDROID_FAILED"
+                                reason_text = normalize_android_failure_reason(
+                                    payload.get("reason")
                                 )
                                 await db.execute(
                                     text("""
