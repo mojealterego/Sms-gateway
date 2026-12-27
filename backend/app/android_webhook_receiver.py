@@ -150,12 +150,15 @@ class AndroidWebhookReceiver:
 
         provider_event_id = envelope.get("id")
         provider_device_id = envelope.get("deviceId")
+        webhook_id = envelope.get("webhookId")
         event_type = envelope.get("event")
         payload = envelope.get("payload")
 
         if (
             not isinstance(provider_event_id, str)
             or not 1 <= len(provider_event_id) <= 128
+            or not isinstance(webhook_id, str)
+            or not 1 <= len(webhook_id) <= 128
             or not isinstance(provider_device_id, str)
             or not 1 <= len(provider_device_id) <= 96
             or not isinstance(event_type, str)
