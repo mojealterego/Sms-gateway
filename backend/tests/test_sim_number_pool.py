@@ -73,6 +73,8 @@ async def test_sim_reservation_fails_when_device_or_sim_is_not_eligible():
             db,
             tenant_id="tenant-id",
             gateway_sim_id="sim-id",
+            number_id="number-id",
+            source_e164="+48500100200",
             parts_count=1,
         )
 
