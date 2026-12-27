@@ -113,7 +113,9 @@ class SimNumberPool:
                   SELECT 1
                   FROM number_pool n
                   WHERE n.gateway_sim_id=s.id
+                    AND n.id=CAST(:number_id AS uuid)
                     AND n.tenant_id=s.tenant_id
+                    AND n.e164_number=:source_e164
                     AND n.status='ACTIVE'
                     AND n.verified_at IS NOT NULL
                     AND n.sms_transport='ANDROID'
