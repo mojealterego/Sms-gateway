@@ -54,3 +54,25 @@ def test_aggregate_dlr_states(states, expected):
 def test_aggregate_dlr_states_rejects_empty_input():
     with pytest.raises(ValueError, match="At least one"):
         aggregate_dlr_states([])
+
+
+from itertools import permutations
+
+
+@pytest.mark.parametrize(
+    ("states", "expected"),
+    [
+        (("DELIVRD", "UNDELIV", "ENROUTE"), "ENROUTE"),
+        (("DELIVRD", "UNDELIV", "EXPIRED"), "PARTIAL"),
+        (("REJECTD", "UNDELIV", "EXPIRED"), "FAILED"),
+        (("DELIVRD", "DELIVRD", "DELIVRD"), "DELIVRD"),
+        (("UNKNOWN", "DELIVRD", "UNDELIV"), "UNKNOWN"),
+    ],
+)
+def test_aggregate_dlr_states_is_order_independent(states, expected):
+    results = {
+        aggregate_dlr_states(ordering)
+        for ordering in permutations(states)
+    }
+
+    assert results == {expected}
