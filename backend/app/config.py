@@ -79,6 +79,14 @@ class Settings(BaseSettings):
     turn_ttl_seconds: int = Field(default=3600, ge=300, le=86400)
     turn_urls: str = ""
 
+    # Android SIM gateway. Local mode talks directly to private device IPs.
+    android_gateway_allowed_cidrs: str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    android_gateway_webhook_base_url: str = ""
+    android_gateway_credentials_encryption_key: SecretStr = SecretStr("")
+    android_gateway_webhook_max_age_seconds: int = Field(default=300, ge=30, le=900)
+    android_gateway_health_interval_seconds: int = Field(default=45, ge=10, le=600)
+    android_gateway_http_timeout_seconds: float = Field(default=8.0, gt=0, le=30)
+
     # SMS controls and DLR policy.
     allowed_country_prefixes: str = "+48"
     blocked_prefixes: str = "+4870,+4880"
@@ -180,6 +188,40 @@ class Settings(BaseSettings):
             if not parsed.is_global:
                 raise ValueError("PUBLIC_IP must be globally routable")
         return value
+
+    @field_validator("android_gateway_webhook_base_url")
+    @classmethod
+    def validate_android_webhook_base_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if not value:
+            return value
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("ANDROID_GATEWAY_WEBHOOK_BASE_URL must be an HTTPS URL without credentials, query or fragment")
+        return value
+
+    @field_validator("android_gateway_allowed_cidrs")
+    @classmethod
+    def validate_android_gateway_allowed_cidrs(cls, value: str) -> str:
+        import ipaddress
+        items = [item.strip() for item in value.split(",") if item.strip()]
+        if not items:
+            raise ValueError("ANDROID_GATEWAY_ALLOWED_CIDRS must not be empty")
+        for item in items:
+            try:
+                network = ipaddress.ip_network(item, strict=False)
+            except ValueError as exc:
+                raise ValueError("ANDROID_GATEWAY_ALLOWED_CIDRS contains an invalid CIDR") from exc
+            if network.is_global:
+                raise ValueError("Android gateway CIDRs must be private or loopback; public ranges are forbidden")
+        return ",".join(items)
 
     @field_validator("turn_urls")
     @classmethod
