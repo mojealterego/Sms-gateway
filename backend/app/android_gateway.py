@@ -373,15 +373,17 @@ class AndroidGatewayProvider:
 
     async def health(self) -> bool:
         try:
-            if self.credentials.api_mode == "LOCAL":
-                response = await self._request("GET", "health")
-                value = self._response_json(response)
-                status = str(value.get("status", "")).strip().lower()
-                return response.status_code in {200, 204} and (
-                    not status or status in {"pass", "ok", "healthy", "ready"}
-                )
-
-            # Cloud/private API is mounted at /3rdparty/v1; health is at the origin root.
+            # Both Local and Private expose /health under their API base path.
+            # For Private this is /3rdparty/v1/health (or /api/3rdparty/v1/health
+            # on a self-hosted server without URL rewriting).
+            response = await self._request("GET", "health")
+            value = self._response_json(response)
+            status = str(value.get("status", "")).strip().lower()
+            return response.status_code in {200, 204} and (
+                not status or status in {"pass", "ok", "healthy", "ready"}
+            )
+        except (AndroidGatewayError, httpx.HTTPError, ValueError, json.JSONDecodeError):
+            return False
             parsed = urlsplit(self.base_url)
             origin = f"{parsed.scheme}://{parsed.netloc}"
             async with httpx.AsyncClient(
