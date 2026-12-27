@@ -1,6 +1,7 @@
 """REST adapter for capcom6/android-sms-gateway Local and Private modes."""
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 from dataclasses import dataclass
@@ -299,11 +300,20 @@ class AndroidGatewayProvider:
         for event_type in ANDROID_WEBHOOK_EVENTS:
             webhook_id = "plgw-" + device_id.replace("-", "")[:20] + "-" + event_type.replace(":", "-")
             if any(
-                row.get("event") == event_type and row.get("url") == callback_url
+                row.get("event") == event_type
+                and row.get("url") == callback_url
+                and (
+                    self.credentials.api_mode == "LOCAL"
+                    or row.get("deviceId") == self.credentials.provider_device_id
+                )
                 for row in existing
             ):
                 registered.append(event_type)
                 continue
+            stable_id = hashlib.sha256(
+                f"{device_id}:{event_type}".encode("utf-8")
+            ).hexdigest()[:32]
+            webhook_id = "gw-" + stable_id
             payload: dict[str, Any] = {
                 "id": webhook_id,
                 "url": callback_url,
