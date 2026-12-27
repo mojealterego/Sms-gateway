@@ -92,9 +92,8 @@ def validate_android_gateway_base_url(
                 and settings.app_env != "production"
                 and (allow_loopback is None or allow_loopback)
             )
-            private_lan = address.is_private and not address.is_link_local
-            if not (development_loopback or private_lan):
-                raise ValueError("LOCAL HTTP is allowed only for a private LAN address or development loopback")
+            if not development_loopback:
+                raise ValueError("Android Gateway HTTP is allowed only for 127.0.0.1 in development; LAN devices require HTTPS")
         if address.is_unspecified or address.is_multicast or address.is_link_local or address.is_global:
             raise ValueError("LOCAL Android gateway IP must be a private, loopback or VPN address")
         if not any(
