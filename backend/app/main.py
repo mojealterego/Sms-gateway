@@ -695,14 +695,15 @@ async def update_gateway_device_status(
               SET status=:sim_status,updated_at=now()
               WHERE gateway_device_id=CAST(:device AS uuid)
             """),{"device":str(device_id),"sim_status":sim_status})
+            number_status="DISABLED" if payload.status=="DISABLED" else "QUARANTINE"
             await db.execute(text("""
               UPDATE number_pool
-              SET status='QUARANTINE'
+              SET status=:number_status
               WHERE gateway_sim_id IN (
                 SELECT id FROM gateway_sims
                 WHERE gateway_device_id=CAST(:device AS uuid)
               )
-            """),{"device":str(device_id)})
+            """),{"device":str(device_id),"number_status":number_status})
     await publish_ws_best_effort(
         tenant,
         {
@@ -748,12 +749,12 @@ async def update_gateway_sim_status(
           WHERE id=CAST(:sim AS uuid)
         """),{"sim":str(sim_id),"status":payload.status})
         if payload.status in {"QUARANTINE","DISABLED","OFFLINE"}:
+            number_status="DISABLED" if payload.status=="DISABLED" else "QUARANTINE"
             await db.execute(text("""
               UPDATE number_pool
-              SET status='QUARANTINE'
+              SET status=:number_status
               WHERE gateway_sim_id=CAST(:sim AS uuid)
-                AND status<>'DISABLED'
-            """),{"sim":str(sim_id)})
+            """),{"sim":str(sim_id),"number_status":number_status})
     await publish_ws_best_effort(
         tenant,
         {
