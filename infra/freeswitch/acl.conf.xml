@@ -1,0 +1,13 @@
+<configuration name="acl.conf" description="Network Lists">
+  <network-lists>
+    <list name="telco-backend" default="deny">
+      <node type="allow" cidr="$\${BACKEND_CONTAINER_IP}/32"/>
+    </list>
+
+    <list name="trusted-sip-peers" default="deny">
+      <node type="allow" cidr="$\${KAMAILIO_CONTAINER_IP}/32"/>
+      <!-- Add exact MNO source CIDRs before enabling inbound SIP from the carrier.
+           Never use 0.0.0.0/0 or an unverified broad subnet. -->
+    </list>
+  </network-lists>
+</configuration>
