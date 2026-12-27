@@ -356,8 +356,7 @@ class AndroidGatewayProvider:
                     not status or status in {"pass", "ok", "healthy", "ready"}
                 )
 
-            # The cloud/private API is mounted at /3rdparty/v1, while health
-            # probes live at the origin root.
+            # Cloud/private API is mounted at /3rdparty/v1; health is at the origin root.
             parsed = urlsplit(self.base_url)
             origin = f"{parsed.scheme}://{parsed.netloc}"
             async with httpx.AsyncClient(
@@ -375,11 +374,12 @@ class AndroidGatewayProvider:
                 if health_response.is_redirect or health_response.status_code >= 400:
                     return False
                 health_data = health_response.json() if health_response.content else {}
+                if not isinstance(health_data, dict):
+                    return False
                 health_status = str(health_data.get("status", "")).strip().lower()
                 if health_status and health_status not in {"pass", "ok", "healthy", "ready"}:
                     return False
 
-            # Confirm the configured device exists in the authenticated tenant's inventory.
             devices_response = await self._request("GET", "devices")
             devices_value = devices_response.json() if devices_response.content else []
             if isinstance(devices_value, dict):
@@ -391,22 +391,5 @@ class AndroidGatewayProvider:
                 and device.get("id") == self.credentials.provider_device_id
                 for device in devices
             )
-        except (AndroidGatewayError, ValueError, json.JSONDecodeError):
+        except (AndroidGatewayError, httpx.HTTPError, ValueError, json.JSONDecodeError):
             return False
-            # is actually present rather than accepting any healthy server.
-            devices_response = await self._request("GET", "devices")
-            devices_value = devices_response.json() if devices_response.content else []
-            if isinstance(devices_value, dict):
-                devices = devices_value.get("devices", devices_value.get("items", []))
-            else:
-                devices = devices_value
-            if not isinstance(devices, list):
-                return False
-            return any(
-                isinstance(device, dict)
-                and device.get("id") == self.credentials.provider_device_id
-                for device in devices
-            )
-        except (AndroidGatewayError, ValueError, json.JSONDecodeError):
-            return False
-
