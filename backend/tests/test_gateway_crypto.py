@@ -9,6 +9,7 @@ from app.gateway_crypto import (
     GatewayCredentialError,
     decrypt_device_secret,
     encrypt_device_secret,
+    fingerprint_device_identifier,
 )
 
 
@@ -78,3 +79,24 @@ def test_invalid_or_missing_encryption_key_fails_closed(monkeypatch):
             "secret",
             context="gateway:tenant:device",
         )
+
+
+def test_iccid_fingerprint_is_stable_but_context_and_value_separated(monkeypatch):
+    configure_test_key(monkeypatch)
+    first = fingerprint_device_identifier(
+        "8948000000000000001",
+        context="gateway:tenant:device:sim:1:iccid",
+    )
+    assert first == fingerprint_device_identifier(
+        "8948000000000000001",
+        context="gateway:tenant:device:sim:1:iccid",
+    )
+    assert first != fingerprint_device_identifier(
+        "8948000000000000002",
+        context="gateway:tenant:device:sim:1:iccid",
+    )
+    assert first != fingerprint_device_identifier(
+        "8948000000000000001",
+        context="gateway:tenant:device:sim:2:iccid",
+    )
+    assert len(first) == 64
