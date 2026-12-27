@@ -117,6 +117,33 @@ class SimNumberPool:
             raise LookupError("Android SIM is offline, unverified, or has exhausted its daily SMS capacity")
         return dict(row)
 
+    async def release_capacity(
+        self,
+        db: AsyncSession,
+        *,
+        tenant_id: str,
+        gateway_sim_id: str,
+        parts_count: int,
+    ) -> None:
+        """Refund a reservation only for a definitive provider rejection on the same UTC day."""
+        if not 1 <= parts_count <= 10:
+            raise ValueError("parts_count must be between 1 and 10")
+        await db.execute(
+            text("""
+              UPDATE gateway_sims
+              SET daily_sms_sent=GREATEST(0,daily_sms_sent-:parts),
+                  updated_at=now()
+              WHERE id=CAST(:sim AS uuid)
+                AND tenant_id=CAST(:tenant AS uuid)
+                AND last_reset_date=CURRENT_DATE
+            """),
+            {
+                "sim": gateway_sim_id,
+                "tenant": tenant_id,
+                "parts": parts_count,
+            },
+        )
+
     async def get_sim_context(
         self,
         db: AsyncSession,
