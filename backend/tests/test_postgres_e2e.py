@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
+from urllib.parse import urlsplit
 from types import SimpleNamespace
 
 import pytest
@@ -28,9 +29,17 @@ async def pg(monkeypatch):
         pytest.skip("Set TEST_DATABASE_URL to an isolated PostgreSQL test database")
     if not database_url.startswith("postgresql+asyncpg://"):
         pytest.fail("TEST_DATABASE_URL must use postgresql+asyncpg")
-    database_name = database_url.rsplit("/", 1)[-1].split("?", 1)[0]
-    if "test" not in database_name.lower():
-        pytest.fail("Refusing to run integration execution outside a database containing 'test'")
+    parsed_database_url = urlsplit(database_url)
+    database_name = parsed_database_url.path.lstrip("/")
+    if (
+        parsed_database_url.hostname not in {"127.0.0.1", "localhost"}
+        or parsed_database_url.port != 55432
+        or database_name != "sms_gateway_test"
+    ):
+        pytest.fail(
+            "PostgreSQL E2E tests require the isolated loopback database "
+            "sms_gateway_test on port 55432 from docker-compose.integration.yml"
+        )
 
     engine = create_async_engine(database_url, pool_size=8, max_overflow=8)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
