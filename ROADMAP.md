@@ -104,3 +104,71 @@ Użytkownik zapowiedział dosłanie pozostałego kodu. Każdy kolejny fragment n
 - Portfel prepaid wymaga poprawnej księgi, rozliczeń, polityki zwrotów, obsługi chargebacków i oceny obowiązków prawnych.
 - Automatyczny fallback po wyniku UNKNOWN grozi duplikatem wiadomości i podwójnym kosztem.
 - Asterisk/Quectel voice wymaga rzeczywistego sprzętu i potwierdzonego audio path; emulator nie dowodzi działania telefonii.
+
+
+## Analiza dostarczonego zakresu 3.2–4.1 (2026-12-27)
+
+Status: materiał przeanalizowany; nie jest jeszcze wdrożeniem ani podstawą do oznaczenia etapów O-01–O-06 jako PASS.
+
+### Mapa integracji
+
+| Dostarczony element | Docelowe miejsce | Decyzja integracyjna |
+|---|---|---|
+| 3.2 `billing.py` | `backend/app/billing/` lub istniejący serwis rozliczeń | Przepisać pod SQLAlchemy AsyncSession; najpierw kontrakt portfela i księgi double-entry. Nie kopiować modelu `wallet_ledger(amount_pln)`. |
+| 3.3 `transports/base.py` | `backend/app/transports/` | Rozszerzyć kontrakt o capabilities, estimate_cost, submit, normalize_status, health, idempotency i rozróżnienie REJECTED/UNKNOWN. |
+| 3.4 Android Dual-SIM | adapter istniejącego Android Gateway | Ponownie wykorzystać `gateway_devices`, `gateway_sims`, `number_pool`, podpisany webhook receiver i inbox. Nie dodawać równoległego `tenant_devices`. |
+| 3.5 WhatsApp Turbo Notify | `backend/app/transports/whatsapp_turbonotify.py` | Nowy driver za wspólnym interfejsem; przed aktywacją potwierdzić API, webhooki, opt-in, szablony/okna, statusy i warunki dostawcy. DLP musi być testowane i nie może udawać kompletnego wykrywania danych wrażliwych regexem. |
+| 3.6 Twilio / Emulate | `backend/app/transports/twilio_compat.py` + sandbox | Adapter warunkowy po testach kontraktowych. Nie deklarować zgodności 1:1 ani obsługi Verify/Calls, dopóki emulator i produkcyjne API nie przejdą wspólnego zestawu kontraktów. |
+| 3.7 Omnichannel router | `backend/app/transports/router.py` | Nie przenosić obecnej kaskady wprost. Orkiestracja musi utworzyć trwały rekord/outbox przed dispatch, rezerwować koszt idempotentnie i blokować failover po UNKNOWN. |
+| 3.8 Quectel/Asterisk | `backend/app/transports/voice_quectel.py`, `infra/asterisk-quectel/` | Opcjonalny driver głosowy; osobny kontrakt i billing CDR. Konfiguracja nie dowodzi działania sprzętu ani ścieżki audio. |
+| 3.9 Omni routes | istniejący `backend/app/main.py` i routery | Dodać endpointy dopiero po stabilizacji serwisów. Zachować istniejące Depends, tenant scope, walidację URL, webhook security i wzorce transakcyjne. |
+| 4.1 `.mcp.json` | konfiguracja developerska, nie sekret produkcyjny | Nie commitować rzeczywistych tokenów. Zdalny MCP Turbo Notify jest opcjonalny; dostęp ograniczyć per użytkownik/tenant i zakres narzędzi. Lokalny Emulate MCP uruchamiać w izolowanym sandboxie. |
+
+### Potwierdzone kontrakty istniejącego repo
+
+- Backend korzysta z SQLAlchemy `AsyncSession` i `text()`; przekazany `billing.py` używa interfejsu asyncpg Pool/Connection. Wymaga to adaptacji całej warstwy persystencji, a nie tylko zmiany importu.
+- Istnieją `tenants`, `sms_messages`, `sms_parts_dlr`, `sms_outbound_outbox`, `api_idempotency`, `gateway_devices`, `gateway_sims`, `gateway_webhook_events`, `gateway_tenant_pricing` i `gateway_cost_ledger`.
+- `gateway_cost_ledger` jest append-only, ma kwoty w mikro-PLN, referencję zewnętrzną UNIQUE i wpisy kosztu/obciążenia. Jest dziennikiem kosztowym, ale nie jest automatycznie pełną księgą sald prepaid ani księgą double-entry.
+- Android Gateway już szyfruje poświadczenia urządzeń, weryfikuje podpis i timestamp webhooka, utrwala inbox i stosuje fencing prób. Nowy kod nie może omijać tych zabezpieczeń.
+- Outbox ma stany `BLOCKED/PENDING/PUBLISHED/PROCESSING/SUBMITTED/FAILED/UNKNOWN`; worker już rozróżnia niejednoznaczny wynik. Nowy router musi używać tego przepływu, nie wysyłać bezpośrednio z endpointu.
+- Repozytorium ma `voice_cdrs` i FreeSWITCH ESL. Quectel powinien być alternatywnym adapterem do istniejącej domeny voice, nie osobnym systemem CDR.
+
+### Wymagane korekty przed implementacją
+
+1. **Portfel i idempotencja:** blokada konta/wiersza i unikalny klucz operacji muszą być sprawdzone przed zmianą salda/rezerwacji. Cała rezerwacja, wpisy księgowe i stan wiadomości muszą zatwierdzać się w jednej transakcji. Retry nie może zwiększać rezerwacji.
+2. **Księga:** osobny model kont i zbilansowanych zapisów debet/kredyt, append-only, kwoty całkowite w groszach/mikro-PLN, korekty przez odwrócenie/adjustment. Nie mieszać kosztu operatora, obciążenia klienta, doładowania i przychodu subskrypcyjnego.
+3. **Stripe:** używać niezmienionego raw body; parsować wszystkie `v1` podpisy; egzekwować timestamp tolerance; obsłużyć rotację sekretów; utrwalać `event.id` w webhook inbox z UNIQUE i transakcyjnie przetwarzać zdarzenie. Walidować `livemode`, walutę, kwotę, status płatności i powiązanie tenant/customer/session. Kwota z webhooka nie może sama w sobie dowodzić opłacenia, jeśli obiekt nie jest właściwym zakończonym checkoutem.
+4. **Sekrety:** brak domyślnego `whsec_emulate_dev_secret` w środowisku produkcyjnym. Brak fallbacku do znanych haseł/kluczy. Start produkcji ma kończyć się błędem przy braku sekretu.
+5. **Rozliczenie DLR:** nie rozliczać UNKNOWN jako sukcesu ani zwrotu. DLR musi być monotoniczny i deduplikowany; statusy częściowe wymagają jawnej polityki proporcjonalnej. Rozliczenie/refund ma być dokładnie jednokrotne.
+6. **Kaskada:** fallback tylko po jednoznacznym odrzuceniu przed przyjęciem przez dostawcę. Timeout, zerwane połączenie po submit i brak potwierdzenia oznaczają UNKNOWN; operator reconciliation może później rozstrzygnąć wynik.
+7. **Android:** `Processed` jest stanem niejednoznacznym, nie błędem retry. Timeout po żądaniu nie może być automatycznie retryable. Slot wybierać stabilnym hashem, nie wbudowanym `hash()`; SIM i numer muszą pochodzić z tenant-scoped rejestru.
+8. **SSRF i urządzenia:** rejestracja urządzenia wymaga walidacji endpointu (schemat, host/IP, DNS rebinding, prywatne zakresy, porty, redirecty), szyfrowania sekretu, limitów rozmiaru i audytu. Nie kopiować endpointów dostarczonych przez użytkownika bez polityki egress.
+9. **Webhooki dostawców:** Stripe, Twilio, Android i Turbo Notify wymagają odrębnych weryfikatorów podpisów, timestamp/replay, trwałego inboxa, deduplikacji, tenant scoping, monotonicznych przejść statusu i redakcji danych w logach.
+10. **AI/DLP:** regex jest tylko jedną warstwą detekcji. Dodać testy false-positive/false-negative, kontrolę prompt injection i danych wejściowych, allowlist narzędzi MCP oraz ręczny handoff jako stan procesu, nie tylko dopasowanie słowa.
+11. **Voice:** nie używać SMS routera do połączeń. Osobne stany połączeń, CDR, rozliczanie czasu, zgody na nagrywanie i webhooki. Parametry ARI muszą być walidowane; sekrety nie mogą mieć wartości domyślnych produkcyjnych.
+12. **MCP:** `.mcp.json` może zawierać tylko odwołania do zmiennych środowiskowych; tokeny nie trafiają do repo. Konfiguracja serwera MCP nie zastępuje backendowej autoryzacji i tenant isolation.
+
+### Testy akceptacyjne do dodania
+
+- Dwa równoległe reserve z tym samym reference: tylko jedna rezerwacja i jeden zestaw zapisów.
+- Dwa równoległe reserve różnych wiadomości przy niewystarczającym saldzie: brak salda ujemnego i brak nadmiernej rezerwacji.
+- Duplikat Stripe event, zły podpis, stary timestamp, wiele `v1`, niezgodna waluta, kwota, tenant/customer, `livemode` i event out-of-order.
+- Stripe checkout: top-up księgowany dokładnie raz; subskrypcja nie może zostać aktywowana przez obcy lub nieopłacony event.
+- DLR delivered/failed powtórzony i w odwrotnej kolejności; brak podwójnego settle/refund.
+- Android: `Processed`, timeout po submit, utrata odpowiedzi, powtórny webhook i stabilny wybór SIM.
+- Kaskada: failover po jednoznacznym reject; brak failover po UNKNOWN.
+- SSRF: localhost, link-local, prywatne IPv4/IPv6, DNS rebinding, redirect do sieci prywatnej i nietypowe porty.
+- Transporty: kontrakt wspólny dla Android, Jasmin, Twilio i Turbo Notify; deterministyczne emulatory offline/timeout/5xx.
+- Voice: testy symulowane ARI oraz osobna bramka sprzętowa dla EC25/EG25.
+
+### Status dostarczonych pozycji
+
+- [x] Materiał 3.2–4.1 odebrany i przeanalizowany.
+- [x] Zidentyfikowane konflikty z aktualną persystencją, ledgerem, Android Gateway i outbox.
+- [ ] O-01: kontrakty i migracja modeli biznesowych — niezaimplementowane.
+- [ ] O-02: prepaid double-entry i Stripe inbox — niezaimplementowane.
+- [ ] O-03: wspólny transport driver i router — niezaimplementowane.
+- [ ] O-04: Turbo Notify — niezaimplementowane.
+- [ ] O-05: Twilio/Stripe emulator — niezaimplementowane.
+- [ ] O-06: Quectel/Asterisk — niezaimplementowane.
+- [ ] Testy runtime nowych funkcji — nieuruchomione.
