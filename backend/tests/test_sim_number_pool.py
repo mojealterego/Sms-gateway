@@ -33,6 +33,7 @@ async def test_sim_reservation_is_atomic_and_returns_the_selected_slot():
         FakeResult({"gateway_device_id": "device-id"}),
         FakeResult("device-id"),
         FakeResult({"id": "sim-id"}),
+        FakeResult({"id": "number-id"}),
         FakeResult({
             "id": "sim-id",
             "gateway_device_id": "device-id",
@@ -60,7 +61,7 @@ async def test_sim_reservation_is_atomic_and_returns_the_selected_slot():
     assert "s.daily_sms_cap" in sql
     assert "n.verified_at IS NOT NULL" in sql
     assert "n.capabilities->>'sms_mt'='true'" in sql
-    assert db.execute.await_count == 4
+    assert db.execute.await_count == 5
 
 
 @pytest.mark.asyncio
