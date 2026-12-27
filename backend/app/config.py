@@ -216,6 +216,7 @@ class Settings(BaseSettings):
             or not parsed.hostname
             or parsed.username
             or parsed.password
+            or parsed.path not in ("", "/")
             or parsed.query
             or parsed.fragment
         ):
