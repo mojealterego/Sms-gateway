@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import reveal_secret,settings
+from .android_gateway import ANDROID_WEBHOOK_EVENTS
 from .android_webhook_receiver import AndroidWebhookError,android_webhook_receiver
 from .gateway_device_registry import gateway_device_registry
 from .gateway_cost_ledger import gateway_cost_ledger
@@ -188,7 +189,7 @@ async def lifespan(_:FastAPI):
 
 app=FastAPI(title="PL Telco Gateway",version="0.1.0",lifespan=lifespan)
 app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:8080","http://localhost:5173"],
-    allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],
+    allow_credentials=False,allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
     allow_headers=["Authorization","Content-Type","Idempotency-Key","X-Jasmin-Signature"])
 
 
@@ -1572,10 +1573,18 @@ async def _process_android_gateway_event(
                     text("""
                       UPDATE gateway_devices
                       SET provider_device_id=COALESCE(provider_device_id,:provider_id),
-                          status='ONLINE',
+                          status=CASE
+                            WHEN registered_webhooks @> CAST(:required_webhooks AS jsonb)
+                              THEN 'ONLINE'
+                            ELSE 'PENDING'
+                          END,
                           last_seen_at=now(),
                           last_health_ok_at=now(),
-                          last_error_code=NULL,
+                          last_error_code=CASE
+                            WHEN registered_webhooks @> CAST(:required_webhooks AS jsonb)
+                              THEN NULL
+                            ELSE 'ANDROID_WEBHOOK_REGISTRATION_INCOMPLETE'
+                          END,
                           updated_at=now()
                       WHERE id=CAST(:device AS uuid)
                         AND tenant_id=CAST(:tenant AS uuid)
@@ -1584,6 +1593,7 @@ async def _process_android_gateway_event(
                     """),
                     {
                         "provider_id": provider_device_id,
+                        "required_webhooks": json.dumps(list(ANDROID_WEBHOOK_EVENTS)),
                         "device": device_id,
                         "tenant": tenant_id,
                     },
