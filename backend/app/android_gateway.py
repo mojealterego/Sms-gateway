@@ -23,6 +23,11 @@ ANDROID_WEBHOOK_EVENTS = (
 )
 
 
+def android_webhook_id(device_id: str, event_type: str) -> str:
+    digest = hashlib.sha256(f"{device_id}:{event_type}".encode("utf-8")).hexdigest()[:32]
+    return "gw-" + digest
+
+
 class AndroidGatewayError(RuntimeError):
     def __init__(
         self,
@@ -310,10 +315,7 @@ class AndroidGatewayProvider:
             ):
                 registered.append(event_type)
                 continue
-            stable_id = hashlib.sha256(
-                f"{device_id}:{event_type}".encode("utf-8")
-            ).hexdigest()[:32]
-            webhook_id = "gw-" + stable_id
+            webhook_id = android_webhook_id(device_id, event_type)
             payload: dict[str, Any] = {
                 "id": webhook_id,
                 "url": callback_url,
