@@ -18,7 +18,8 @@ from .schemas import PoolStrategy
 _ELIGIBLE_SMS_SELECT = """
     SELECT n.id, n.e164_number, n.carrier_id, n.dlr_health_pct,
            n.daily_sms_cap, n.daily_sms_sent, n.last_reset_date,
-           n.verified_at, n.capabilities, n.status
+           n.verified_at, n.capabilities, n.status,
+           n.sms_transport, n.gateway_sim_id
     FROM number_pool AS n
     WHERE n.tenant_id = CAST(:tenant AS uuid)
       AND n.status = 'ACTIVE'
@@ -203,7 +204,8 @@ async def select_sender(
             text("""
                 SELECT n.id, n.e164_number, n.carrier_id, n.dlr_health_pct,
                        n.daily_sms_cap, n.daily_sms_sent, n.last_reset_date,
-                       n.verified_at, n.capabilities, n.status
+                       n.verified_at, n.capabilities, n.status,
+                       n.sms_transport, n.gateway_sim_id
                 FROM sticky_sender_routes AS r
                 JOIN number_pool AS n
                   ON n.id = r.number_id
