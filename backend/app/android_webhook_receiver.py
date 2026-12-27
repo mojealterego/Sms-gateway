@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from .config import settings
+from .android_gateway import android_webhook_id
 from .db import SessionLocal
 from .gateway_device_registry import gateway_device_registry
 
@@ -183,6 +184,16 @@ class AndroidWebhookReceiver:
                 "Unsupported Android webhook event",
                 http_status=400,
                 error_code="ANDROID_WEBHOOK_EVENT",
+            )
+
+        if not hmac.compare_digest(
+            webhook_id,
+            android_webhook_id(normalized_device_id, event_type),
+        ):
+            raise AndroidWebhookError(
+                "Android webhook ID does not match the registered device/event",
+                http_status=403,
+                error_code="ANDROID_WEBHOOK_ID_MISMATCH",
             )
 
         if expected_provider_id and not hmac.compare_digest(expected_provider_id, provider_device_id):
