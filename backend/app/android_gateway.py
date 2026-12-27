@@ -1,0 +1,291 @@
+"""REST adapter for capcom6/android-sms-gateway Local and Private modes."""
+from __future__ import annotations
+
+import ipaddress
+import json
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+from .config import settings
+
+ANDROID_WEBHOOK_EVENTS = (
+    "sms:received",
+    "sms:sent",
+    "sms:delivered",
+    "sms:failed",
+    "sms:cancelled",
+    "app:started",
+    "system:ping",
+)
+
+
+class AndroidGatewayError(RuntimeError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str,
+        uncertain: bool,
+        http_status: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+        self.uncertain = uncertain
+        self.http_status = http_status
+
+
+@dataclass(frozen=True)
+class AndroidGatewayCredentials:
+    base_url: str
+    api_mode: str
+    username: str
+    password: str
+    provider_device_id: str | None = None
+
+
+def validate_android_gateway_base_url(
+    base_url: str,
+    *,
+    allowed_cidrs: str | None = None,
+    allow_loopback: bool | None = None,
+) -> str:
+    """Reject DNS names and public targets; only an explicitly allowed IP is callable."""
+    value = base_url.strip().rstrip("/")
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme not in {"https", "http"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("Android gateway URL must be an absolute HTTP(S) URL without credentials or query")
+
+    try:
+        address = ipaddress.ip_address(parsed.hostname)
+    except ValueError as exc:
+        raise ValueError("Android gateway URL must use a literal IP address; DNS names are not accepted") from exc
+
+    if parsed.scheme != "https":
+        local_allowed = settings.app_env != "production" if allow_loopback is None else allow_loopback
+        if not (parsed.scheme == "http" and address.is_loopback and local_allowed):
+            raise ValueError("Android gateway HTTP is allowed only for loopback development; use HTTPS for LAN devices")
+
+    raw_cidrs = allowed_cidrs or settings.android_gateway_allowed_cidrs
+    networks = [ipaddress.ip_network(item.strip(), strict=False) for item in raw_cidrs.split(",") if item.strip()]
+    if not any(address.version == network.version and address in network for network in networks):
+        raise ValueError("Android gateway IP is outside ANDROID_GATEWAY_ALLOWED_CIDRS")
+    if address.is_unspecified or address.is_multicast or address.is_link_local:
+        raise ValueError("Android gateway IP is not a valid unicast LAN endpoint")
+
+    if parsed.port is not None and not 1 <= parsed.port <= 65535:
+        raise ValueError("Android gateway port is invalid")
+    return value
+
+
+class AndroidGatewayProvider:
+    """One HTTP client per operation; no automatic retry after uncertain POST results."""
+
+    def __init__(
+        self,
+        credentials: AndroidGatewayCredentials,
+        *,
+        timeout_seconds: float | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.credentials = credentials
+        self.base_url = validate_android_gateway_base_url(credentials.base_url)
+        if credentials.api_mode not in {"LOCAL", "PRIVATE"}:
+            raise ValueError("Android gateway api_mode must be LOCAL or PRIVATE")
+        if not credentials.username or not credentials.password:
+            raise ValueError("Android gateway Basic Auth credentials are required")
+        self.timeout_seconds = timeout_seconds or settings.android_gateway_http_timeout_seconds
+        self.transport = transport
+        self._auth = httpx.BasicAuth(credentials.username, credentials.password)
+
+    def _url(self, path: str) -> str:
+        return self.base_url + "/" + path.lstrip("/")
+
+    def _path(self, local: str, private: str) -> str:
+        return local if self.credentials.api_mode == "LOCAL" else private
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        try:
+            async with httpx.AsyncClient(
+                auth=self._auth,
+                timeout=httpx.Timeout(self.timeout_seconds),
+                follow_redirects=False,
+                transport=self.transport,
+                trust_env=False,
+            ) as client:
+                response = await client.request(
+                    method,
+                    self._url(path),
+                    json=json_body,
+                    headers={"Accept": "application/json"},
+                )
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            # A POST may already have reached the Android queue. It must not be retried blindly.
+            raise AndroidGatewayError(
+                "Android gateway transport result is uncertain",
+                error_code="ANDROID_TRANSPORT_UNCERTAIN",
+                uncertain=method.upper() in {"POST", "PUT", "PATCH"},
+            ) from exc
+
+        if response.is_redirect:
+            raise AndroidGatewayError(
+                "Android gateway redirects are disabled",
+                error_code="ANDROID_REDIRECT_REJECTED",
+                uncertain=False,
+                http_status=response.status_code,
+            )
+        if response.status_code >= 500:
+            raise AndroidGatewayError(
+                "Android gateway returned a server error",
+                error_code="ANDROID_SERVER_ERROR",
+                uncertain=method.upper() in {"POST", "PUT", "PATCH"},
+                http_status=response.status_code,
+            )
+        if response.status_code >= 400:
+            raise AndroidGatewayError(
+                "Android gateway rejected the request",
+                error_code="ANDROID_REQUEST_REJECTED",
+                uncertain=False,
+                http_status=response.status_code,
+            )
+        return response
+
+    @staticmethod
+    def _response_json(response: httpx.Response) -> dict[str, Any]:
+        if not response.content:
+            return {}
+        try:
+            value = response.json()
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+            raise AndroidGatewayError(
+                "Android gateway returned a malformed response",
+                error_code="ANDROID_RESPONSE_INVALID",
+                uncertain=True,
+                http_status=response.status_code,
+            ) from exc
+        if not isinstance(value, dict):
+            raise AndroidGatewayError(
+                "Android gateway returned an unexpected response",
+                error_code="ANDROID_RESPONSE_INVALID",
+                uncertain=True,
+                http_status=response.status_code,
+            )
+        return value
+
+    async def send_sms(
+        self,
+        *,
+        message_id: str,
+        recipient_e164: str,
+        body: str,
+        sim_number: int,
+    ) -> str:
+        if not 1 <= sim_number <= 3:
+            raise ValueError("Android SMS SIM number must be between 1 and 3")
+        payload: dict[str, Any] = {
+            "id": message_id,
+            "textMessage": {"text": body},
+            "phoneNumbers": [recipient_e164],
+            "simNumber": sim_number,
+            "withDeliveryReport": True,
+        }
+        if self.credentials.api_mode == "PRIVATE" and self.credentials.provider_device_id:
+            payload["deviceId"] = self.credentials.provider_device_id
+
+        path = self._path("message", "messages")
+        response = await self._request("POST", path, json_body=payload)
+        result = self._response_json(response)
+        provider_id = result.get("id") or result.get("messageId") or message_id
+        if not isinstance(provider_id, str) or provider_id != message_id:
+            raise AndroidGatewayError(
+                "Android gateway did not preserve the idempotent message identifier",
+                error_code="ANDROID_MESSAGE_ID_MISMATCH",
+                uncertain=True,
+                http_status=response.status_code,
+            )
+        return provider_id
+
+    async def list_webhooks(self) -> list[dict[str, Any]]:
+        path = self._path("webhooks", "webhooks")
+        response = await self._request("GET", path)
+        value = self._response_json(response)
+        rows = value.get("webhooks", value.get("items", []))
+        if not isinstance(rows, list):
+            raise AndroidGatewayError(
+                "Android gateway returned an invalid webhook list",
+                error_code="ANDROID_WEBHOOK_LIST_INVALID",
+                uncertain=False,
+                http_status=response.status_code,
+            )
+        return [row for row in rows if isinstance(row, dict)]
+
+    async def register_webhooks(self, callback_url: str, *, device_id: str) -> list[str]:
+        if not callback_url.startswith("https://"):
+            raise ValueError("Android webhook callback URL must use HTTPS")
+        existing = await self.list_webhooks()
+        registered: list[str] = []
+        path = self._path("webhooks", "webhooks")
+        for event_type in ANDROID_WEBHOOK_EVENTS:
+            webhook_id = "plgw-" + device_id.replace("-", "")[:20] + "-" + event_type.replace(":", "-")
+            if any(
+                row.get("event") == event_type and row.get("url") == callback_url
+                for row in existing
+            ):
+                registered.append(event_type)
+                continue
+            payload: dict[str, Any] = {
+                "id": webhook_id,
+                "url": callback_url,
+                "event": event_type,
+            }
+            if self.credentials.api_mode == "PRIVATE" and self.credentials.provider_device_id:
+                payload["device_id"] = self.credentials.provider_device_id
+            await self._request("POST", path, json_body=payload)
+            registered.append(event_type)
+        return registered
+
+    async def health(self) -> bool:
+        if self.credentials.api_mode == "LOCAL":
+            paths = ("health", "devices")
+        else:
+            origin = urlsplit(self.base_url)
+            paths = (
+                f"{origin.scheme}://{origin.netloc}/health/ready",
+                f"{origin.scheme}://{origin.netloc}/health",
+            )
+        for path in paths:
+            try:
+                if path.startswith("http"):
+                    url = path
+                    async with httpx.AsyncClient(
+                        auth=self._auth,
+                        timeout=httpx.Timeout(self.timeout_seconds),
+                        follow_redirects=False,
+                        transport=self.transport,
+                        trust_env=False,
+                    ) as client:
+                        response = await client.get(url, headers={"Accept": "application/json"})
+                    if response.status_code < 400:
+                        return True
+                else:
+                    await self._request("GET", path)
+                    return True
+            except AndroidGatewayError:
+                continue
+        return False
+
