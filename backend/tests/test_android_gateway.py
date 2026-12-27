@@ -91,6 +91,58 @@ async def test_private_send_uses_third_party_api_path_and_device_id(monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_local_provider_falls_back_to_legacy_message_path_only_after_404():
+    message_id = str(uuid.uuid4())
+    paths = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/messages":
+            return httpx.Response(404, json={"message": "not found"})
+        return httpx.Response(202, json={"id": message_id})
+
+    provider = AndroidGatewayProvider(
+        AndroidGatewayCredentials(
+            base_url="https://192.168.1.25:8080",
+            api_mode="LOCAL",
+            username="user",
+            password="password-long-enough",
+        ),
+        transport=httpx.MockTransport(handler),
+    )
+
+    result = await provider.send_sms(
+        message_id=message_id,
+        recipient_e164="+48500100200",
+        body="Legacy route",
+        sim_number=1,
+    )
+
+    assert result == message_id
+    assert paths == ["/messages", "/message"]
+
+
+def test_event_subscriptions_cover_current_and_legacy_android_statuses():
+    assert {
+        "sms:received",
+        "message:sent",
+        "message:delivered",
+        "message:failed",
+        "message:cancelled",
+        "sms:sent",
+        "sms:delivered",
+        "sms:failed",
+        "sms:cancelled",
+        "app:started",
+        "system:ping",
+    } == set(ANDROID_WEBHOOK_EVENTS)
+    assert all(len(android_webhook_id(
+        "00000000-0000-4000-8000-000000000001",
+        event,
+    )) <= 36 for event in ANDROID_WEBHOOK_EVENTS)
+
+
+@pytest.mark.asyncio
 async def test_android_provider_does_not_retry_uncertain_post_timeout():
     calls = 0
 
