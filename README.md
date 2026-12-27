@@ -90,6 +90,99 @@ Panel React udostępnia trzy sekcje: **Skrzynka SMS 2-Way**, **Pula numerów** o
 - Zdarzenia WebSocket używają koperty z polem \`type\` (np. \`sms.dlr\`, \`sms.received\`, \`number.quarantined\`, \`call.incoming\`, \`call.status\`). Po zerwaniu transportu frontend ponawia połączenie z ograniczonym backoffem.
 - Nagrywanie rozmów pozostaje wyłączone. Czas oczekiwania na INVITE agenta po click-to-call wynosi 45 sekund; timeout nie odblokowuje automatycznie kolejnego originate. Operator musi rozstrzygnąć wynik przez CDR.
 
+
+## Android SIM Gateway — prywatny transport SMS
+
+Backend obsługuje drugi transport SMS obok Jasmin/SMPP: capcom6/android-sms-gateway. Telefony działają jako zewnętrzne urządzenia w LAN/VPN; nie uruchamiamy aplikacji Android w Dockerze. Oba transporty korzystają z tej samej kolejki RabbitMQ, sms_outbound_outbox, message_id, limitów numeru i webhooków klienta.
+
+### Konfiguracja sieci i TLS
+
+- **Local API:** api_mode=LOCAL, adres bazowy musi być literalnym prywatnym IP telefonu, np. https://192.168.1.25:8080. Zwykły HTTP jest dopuszczony wyłącznie dla 127.0.0.1 w development. Dla LAN zainstaluj zaufany certyfikat serwera i dodaj odpowiednią CA do ./secrets/android-gateway/; ustaw ANDROID_GATEWAY_CA_BUNDLE=/run/secrets/android-gateway/ca.crt.
+- **Private API:** api_mode=PRIVATE, baza np. https://sms-gateway.example.net/api/3rdparty/v1. Host musi występować w ANDROID_GATEWAY_PRIVATE_ALLOWED_HOSTS, a identyfikator urządzenia z API producenta podaje się w provider_device_id.
+- Dla Local API dozwolone są wyłącznie adresy w ANDROID_GATEWAY_ALLOWED_CIDRS; DNS i publiczne IP są odrzucane. Private API używa HTTPS i jawnej allowlisty hostów. Redirecty HTTP są wyłączone, a trust_env=False uniemożliwia przejęcie routingu przez zmienne proxy.
+- ANDROID_GATEWAY_WEBHOOK_BASE_URL jest osobnym adresem HTTPS osiągalnym z telefonu. Wystaw tylko endpoint webhooka przez reverse proxy lub prywatny VPN; port backendu w domyślnym Compose jest związany z loopback hosta, więc sam localhost:8000 nie będzie osiągalny z Androida.
+- W Androidzie ustaw dokładnie ten sam signing key, który podajesz w webhook_signing_key podczas rejestracji urządzenia (Settings → Webhooks → Signing Key). Backend weryfikuje HMAC-SHA256 nad surowym body + X-Timestamp, okno ±ANDROID_GATEWAY_WEBHOOK_MAX_AGE_SECONDS oraz deduplikuje id zdarzenia.
+- ANDROID_GATEWAY_CREDENTIALS_ENCRYPTION_KEY musi być 32-bajtowym kluczem zakodowanym URL-safe Base64. Klucz szyfruje Basic Auth i HMAC signing keys AES-256-GCM. Zmiana klucza wymaga ponownego zaszyfrowania wszystkich rekordów urządzeń; bez starego klucza nie odzyskasz zapisanych poświadczeń.
+
+Generowanie klucza:
+
+~~~bash
+python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+~~~
+
+### Pierwsza konfiguracja urządzenia
+
+1. Zainstaluj SMS Gateway for Android, uruchom Local Server albo skonfiguruj Private Server i nadaj wymagane uprawnienia SMS/telefonu.
+2. Ustaw signing key webhooka w aplikacji Android i skopiuj ten sam sekret do żądania rejestracji API. Nie zapisuj go w repozytorium.
+3. Ustaw ANDROID_GATEWAY_WEBHOOK_BASE_URL, ANDROID_GATEWAY_CREDENTIALS_ENCRYPTION_KEY, allowlistę CIDR/hostów oraz ewentualny ANDROID_GATEWAY_CA_BUNDLE; zrestartuj backend.
+4. Zarejestruj urządzenie przez POST /v1/gateways/devices:
+
+~~~json
+{
+  "display_name": "Android SMS 01",
+  "api_mode": "LOCAL",
+  "api_base_url": "https://192.168.1.25:8080",
+  "auth_username": "local-api-user",
+  "auth_password": "secret-from-android-app",
+  "webhook_signing_key": "the-same-32-character-or-longer-key-configured-in-android"
+}
+~~~
+
+Dla Private API dodaj provider_device_id uzyskany z GET /devices i użyj hosta/ścieżki z /api/3rdparty/v1. Hasła Basic Auth i webhook HMAC są szyfrowane w bazie; API nigdy nie zwraca ich ponownie.
+
+5. Uruchom aplikację Android lub zrestartuj jej usługę. Zdarzenie app:started zsynchronizuje sloty SIM; system:ping i cykliczny health monitor uaktualnią status urządzenia. Rejestr sprawdzisz przez GET /v1/gateways/devices i GET /v1/gateways/sims.
+6. Dodaj wydzierżawiony numer przez POST /v1/numbers, ustaw sms_transport="ANDROID" i gateway_sim_id zwrócone w SIM inventory. Ustaw sms_mt/sms_mo zgodnie z rzeczywistymi uprawnieniami i umową operatora. Numer pozostaje w QUARANTINE i bez verified_at do czasu niezależnego potwierdzenia prawa do numeru; nie aktywuj go wyłącznie dlatego, że telefon zwrócił MSISDN.
+7. Dopiero po weryfikacji własności ustaw numer ACTIVE. Wybór nadawcy odrzuca SIM offline, wyłączony, objęty kwarantanną lub z wyczerpanym limitem. Rezerwacja dziennego limitu SIM jest atomowa w workerze.
+
+Przykład numeru Android:
+
+~~~json
+{
+  "e164_number": "+48500100200",
+  "carrier_id": "android-sim",
+  "sms_transport": "ANDROID",
+  "gateway_sim_id": "00000000-0000-4000-8000-000000000001",
+  "daily_sms_cap": 500,
+  "sms_mt": true,
+  "sms_mo": true
+}
+~~~
+
+### Kolejka, idempotencja i DLR
+
+- Worker odczytuje sms_transport z numeru nadawczego: SMPP idzie do Jasmin, ANDROID do Local/Private Android Gateway.
+- Identyczny UUID sms_messages.id jest przekazywany jako Android id i korelowany z payload.messageId webhooka.
+- Timeout/utrata połączenia/5xx po POST oznaczają UNKNOWN, a nie automatyczną próbę przez SMPP. Android mógł już przyjąć SMS do kolejki — ślepy failover wysłałby duplikat.
+- sms:sent tworzy rekordy segmentów w sms_parts_dlr; każde sms:delivered potwierdza jedną oczekującą część. Agregat DELIVRD pojawia się dopiero po doręczeniu wszystkich części. sms:failed i sms:cancelled oznaczają pozostałe niepotwierdzone części jako UNDELIV.
+- sms:received przechodzi przez istniejący tenant-scoped MO ingestion, sprawdzenie aktywnego/zweryfikowanego numeru, wątek Sticky Sender i automatyczne wycofanie zgody po STOP.
+- Każde zdarzenie webhook jest weryfikowane przed JSON parsing, ma limit 256 KiB, świeży timestamp, stałoczasowe porównanie HMAC i trwały dedupe key (gateway_device_id, event.id). Zdarzenia PROCESSING mają pięciominutową dzierżawę; FAILED mogą zostać ponowione przez producenta.
+
+### Koszty i rozliczenia
+
+Wszystkie kwoty zapisujemy jako całkowite mikro-PLN: **1 PLN = 1 000 000 microPLN**.
+
+- gateway_sims.monthly_cost_micropln — miesięczny koszt subskrypcji SIM.
+- gateway_sims.sms_cost_micropln — szacowany/rozliczeniowy koszt segmentu SMS.
+- gateway_tenant_pricing.sms_charge_micropln — cena segmentu naliczana tenantowi po zdarzeniu sms:sent.
+- gateway_cost_ledger — append-only koszty i należności; każda pozycja ma unikalny external_reference. Korekty robi się nowym wpisem ADJUSTMENT, nigdy edycją historii.
+- Koszty abonamentu, zakupu telefonu, doładowania i korekty dodasz przez POST /v1/gateways/costs; cennik tenantów przez PUT /v1/gateways/pricing; zestawienie przez GET /v1/gateways/costs.
+- Ledger jedynie ewidencjonuje należności. Nie pobiera płatności, nie ma integracji z bankiem ani PSP i nie zastępuje fakturowania.
+
+### Migracja istniejącej bazy
+
+Dla istniejącego wolumenu PostgreSQL uruchom migrację ręcznie po backupie (init scripts nie uruchamiają się ponownie):
+
+~~~bash
+docker compose exec -T postgres sh -lc 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < db/migrations/0010_android_sim_gateway.sql
+~~~
+
+Po migracji zrestartuj backend, aby uruchomił health monitor. Nie usuwaj wolumenu PostgreSQL.
+
+### Ograniczenia operacyjne i prawne
+
+Android Gateway wykorzystuje zwykłą sieć komórkową i plan taryfowy karty SIM. „Nielimitowane SMS” w ofercie konsumenckiej nie jest gwarancją zezwolenia na automatyczną wysyłkę komercyjną ani masową. Wdrożenie wymaga sprawdzenia regulaminu operatora, limitów antyspamowych, prawa do numerów i obowiązków wobec odbiorców. Nie omijaj limitów operatora przez rotację SIM. Stosuj opt-out/STOP, zgody marketingowe, limity per SIM/tenant/odbiorca i kontrolę nadużyć.
+
 ## WebRTC softphone
 
 \`frontend/src/webrtcPhone.ts\` rejestruje agenta przez SIP.js 0.21.2 i odbiera sesje SIP/WebRTC. Konstruktor wymaga elementu audio, callbacków UI oraz instancji \`ApiClient\`:
