@@ -1,0 +1,23 @@
+# Disposable PostgreSQL database for the backend integration suite.
+# Start: docker compose -f docker-compose.integration.yml up -d
+# Stop and discard all test data: docker compose -f docker-compose.integration.yml down -v
+services:
+  postgres-test:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sms_gateway_test
+      POSTGRES_USER: sms_gateway_test
+      POSTGRES_PASSWORD: sms_gateway_test_only
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    tmpfs:
+      - /var/lib/postgresql/data:rw,noexec,nosuid,size=512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sms_gateway_test -d sms_gateway_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
