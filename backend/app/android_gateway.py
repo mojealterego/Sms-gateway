@@ -260,8 +260,19 @@ class AndroidGatewayProvider:
         if self.credentials.api_mode == "PRIVATE" and self.credentials.provider_device_id:
             payload["deviceId"] = self.credentials.provider_device_id
 
-        path = self._path("message", "messages")
-        response = await self._request("POST", path, json_body=payload)
+        # Current API uses /messages. Older Local Server releases used /message;
+        # falling back on a definitive 404 is safe because no request was accepted.
+        path = self._path("messages", "messages")
+        try:
+            response = await self._request("POST", path, json_body=payload)
+        except AndroidGatewayError as exc:
+            if exc.http_status != 404:
+                raise
+            response = await self._request(
+                "POST",
+                self._path("message", "message"),
+                json_body=payload,
+            )
         result = self._response_json(response)
         provider_id = result.get("id") or result.get("messageId") or message_id
         if not isinstance(provider_id, str) or provider_id != message_id:
@@ -335,11 +346,29 @@ class AndroidGatewayProvider:
 
     async def health(self) -> bool:
         try:
-            response = await self._request("GET", self._path("devices", "devices"))
-            if not response.content:
-                return response.status_code in {200, 204}
-            value = response.json()
-            return isinstance(value, (dict, list))
+            response = await self._request("GET", self._path("health", "health"))
+            value = self._response_json(response)
+            status = str(value.get("status", "")).strip().lower()
+            if status and status not in {"pass", "ok", "healthy", "ready"}:
+                return False
+            if self.credentials.api_mode == "LOCAL":
+                return bool(status) or response.status_code in {200, 204}
+
+            # Private API is shared by a tenant; confirm the configured device
+            # is actually present rather than accepting any healthy server.
+            devices_response = await self._request("GET", "devices")
+            devices_value = devices_response.json() if devices_response.content else []
+            if isinstance(devices_value, dict):
+                devices = devices_value.get("devices", devices_value.get("items", []))
+            else:
+                devices = devices_value
+            if not isinstance(devices, list):
+                return False
+            return any(
+                isinstance(device, dict)
+                and device.get("id") == self.credentials.provider_device_id
+                for device in devices
+            )
         except (AndroidGatewayError, ValueError, json.JSONDecodeError):
             return False
 
