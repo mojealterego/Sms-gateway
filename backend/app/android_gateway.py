@@ -14,6 +14,11 @@ from .config import settings
 
 ANDROID_WEBHOOK_EVENTS = (
     "sms:received",
+    "message:sent",
+    "message:delivered",
+    "message:failed",
+    "message:cancelled",
+    # Legacy aliases supported by older app releases.
     "sms:sent",
     "sms:delivered",
     "sms:failed",
@@ -60,7 +65,7 @@ def validate_android_gateway_base_url(
     api_mode: str = "LOCAL",
     allow_loopback: bool | None = None,
 ) -> str:
-    """Validate device endpoints before any request; reject redirects and arbitrary destinations."""
+    """Reject arbitrary destinations while supporting the vendor's local HTTP server."""
     value = base_url.strip().rstrip("/")
     parsed = urlsplit(value)
     if (
@@ -92,21 +97,22 @@ def validate_android_gateway_base_url(
     if api_mode == "LOCAL":
         if address is None:
             raise ValueError("LOCAL Android gateway URLs must use a literal LAN IP address")
-        if parsed.scheme == "http":
-            development_loopback = (
-                address.is_loopback
-                and settings.app_env != "production"
-                and (allow_loopback is None or allow_loopback)
-            )
-            if not development_loopback:
-                raise ValueError("Android Gateway HTTP is allowed only for 127.0.0.1 in development; LAN devices require HTTPS")
         if address.is_unspecified or address.is_multicast or address.is_link_local or address.is_global:
-            raise ValueError("LOCAL Android gateway IP must be a private, loopback or VPN address")
+            raise ValueError("LOCAL Android gateway IP must be a private or loopback address")
+        development_loopback = (
+            address.is_loopback
+            and settings.app_env != "production"
+            and (allow_loopback is None or allow_loopback)
+        )
         if not development_loopback and not any(
             address.version == network.version and address in network
             for network in networks
         ):
             raise ValueError("Android gateway IP is outside ANDROID_GATEWAY_ALLOWED_CIDRS")
+        # Android Local Server documents HTTP on the private LAN. Protect that path
+        # with a private network/VPN; HTTPS is preferred where a trusted device CA exists.
+        if parsed.scheme == "http" and address.is_loopback and not development_loopback:
+            raise ValueError("Loopback HTTP is allowed only in development")
     else:
         if parsed.scheme != "https":
             raise ValueError("PRIVATE Android gateway URLs must use HTTPS")
@@ -303,9 +309,10 @@ class AndroidGatewayProvider:
         registered: list[str] = []
         path = self._path("webhooks", "webhooks")
         for event_type in ANDROID_WEBHOOK_EVENTS:
-            webhook_id = "plgw-" + device_id.replace("-", "")[:20] + "-" + event_type.replace(":", "-")
+            webhook_id = android_webhook_id(device_id, event_type)
             if any(
-                row.get("event") == event_type
+                row.get("id") == webhook_id
+                and row.get("event") == event_type
                 and row.get("url") == callback_url
                 and (
                     self.credentials.api_mode == "LOCAL"
@@ -315,7 +322,6 @@ class AndroidGatewayProvider:
             ):
                 registered.append(event_type)
                 continue
-            webhook_id = android_webhook_id(device_id, event_type)
             payload: dict[str, Any] = {
                 "id": webhook_id,
                 "url": callback_url,
