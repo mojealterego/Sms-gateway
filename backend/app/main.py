@@ -636,8 +636,8 @@ async def create_gateway_device(
             api_mode=payload.api_mode,
             api_base_url=payload.api_base_url,
             auth_username=payload.auth_username,
-            auth_password=payload.auth_password,
-            webhook_signing_key=payload.webhook_signing_key,
+            auth_password=payload.auth_password.get_secret_value(),
+            webhook_signing_key=payload.webhook_signing_key.get_secret_value(),
             provider_device_id=payload.provider_device_id,
         )
     except (ValueError,LookupError) as exc:
