@@ -15,6 +15,8 @@ from sqlalchemy import text
 from .config import settings
 from .db import SessionLocal
 from .jasmin_client import JasminClient, JasminError
+from .android_gateway import AndroidGatewayError
+from .sms_transport_router import sms_transport_router
 from .sms_utils import normalize_smsc_id
 from .ws_manager import ws_manager
 
@@ -228,10 +230,12 @@ async def _claim_sms_job(message_id: str) -> dict[str, Any] | None:
                     SELECT o.status, o.webhook_url, o.tenant_id,
                            m.remote_e164, m.body, m.encoding, m.parts_count,
                            m.number_id, n.e164_number AS source_e164,
-                           n.carrier_id
+                           n.carrier_id,n.sms_transport,n.gateway_sim_id,
+                           s.gateway_device_id,s.sim_number
                     FROM sms_outbound_outbox o
                     JOIN sms_messages m ON m.id = o.message_id
                     JOIN number_pool n ON n.id = m.number_id
+                    LEFT JOIN gateway_sims s ON s.id=n.gateway_sim_id
                     WHERE o.message_id = CAST(:message_id AS uuid)
                       AND m.agg_status = 'QUEUED'
                     FOR UPDATE OF o
@@ -337,6 +341,93 @@ async def _finish_sms_failure(
 
 
 async def _submit_claimed_sms(message_id: str, job: dict[str, Any]) -> None:
+    if job.get("sms_transport") == "ANDROID":
+        try:
+            submission = await sms_transport_router.submit_android_sms(
+                job,
+                message_id=message_id,
+            )
+        except AndroidGatewayError as exc:
+            state = "UNKNOWN" if exc.uncertain else "FAILED"
+            logger.warning(
+                "android_sms_submission_failed message_id=%s state=%s error_code=%s",
+                message_id,
+                state,
+                exc.error_code,
+            )
+            await _finish_sms_failure(message_id, job, state, exc.error_code)
+            return
+        except LookupError:
+            await _finish_sms_failure(
+                message_id,
+                job,
+                "FAILED",
+                "ANDROID_SIM_NOT_ELIGIBLE",
+            )
+            return
+        except Exception as exc:
+            logger.error(
+                "android_sms_submission_unexpected message_id=%s error_type=%s",
+                message_id,
+                type(exc).__name__,
+            )
+            await _finish_sms_failure(
+                message_id,
+                job,
+                "UNKNOWN",
+                "ANDROID_RESULT_UNCERTAIN",
+            )
+            return
+
+        response = {
+            "message_id": message_id,
+            "agg_status": "ENROUTE",
+            "provider_message_id": submission.provider_message_id,
+            "transport": "ANDROID",
+        }
+        async with SessionLocal() as session:
+            async with session.begin():
+                await session.execute(
+                    text("""
+                        UPDATE sms_messages
+                        SET agg_status=CASE
+                              WHEN agg_status='QUEUED' THEN 'ENROUTE'
+                              ELSE agg_status
+                            END,
+                            provider_message_id=COALESCE(provider_message_id,:provider_id)
+                        WHERE id=CAST(:message_id AS uuid)
+                    """),
+                    {
+                        "message_id": message_id,
+                        "provider_id": submission.provider_message_id,
+                    },
+                )
+                await session.execute(
+                    text("""
+                        UPDATE sms_outbound_outbox
+                        SET status='SUBMITTED',
+                            completed_at=now(),
+                            updated_at=now(),
+                            last_error_code=NULL
+                        WHERE message_id=CAST(:message_id AS uuid)
+                          AND status='PROCESSING'
+                    """),
+                    {"message_id": message_id},
+                )
+                await _insert_webhook_event(
+                    session,
+                    tenant_id=str(job["tenant_id"]),
+                    webhook_url=job["webhook_url"],
+                    event_type="sms.accepted",
+                    data=response,
+                )
+
+        await ws_manager.publish(
+            str(job["tenant_id"]),
+            {"type": "sms.status", **response},
+        )
+        return
+
     client = JasminClient()
     coding_by_encoding = {"GSM7": 0, "UCS2": 8}
     coding = coding_by_encoding.get(job["encoding"])
