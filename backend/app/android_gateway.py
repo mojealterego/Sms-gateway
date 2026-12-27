@@ -343,6 +343,34 @@ class AndroidGatewayProvider:
             registered.append(event_type)
         return registered
 
+    async def list_devices(self) -> list[dict[str, Any]]:
+        response = await self._request("GET", "devices")
+        if not response.content:
+            return []
+        try:
+            value = response.json()
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+            raise AndroidGatewayError(
+                "Android gateway returned a malformed device inventory",
+                error_code="ANDROID_DEVICE_LIST_INVALID",
+                uncertain=False,
+                http_status=response.status_code,
+            ) from exc
+        if isinstance(value, list):
+            rows = value
+        elif isinstance(value, dict):
+            rows = value.get("devices", value.get("items", []))
+        else:
+            rows = None
+        if not isinstance(rows, list) or any(not isinstance(item, dict) for item in rows):
+            raise AndroidGatewayError(
+                "Android gateway returned an invalid device inventory",
+                error_code="ANDROID_DEVICE_LIST_INVALID",
+                uncertain=False,
+                http_status=response.status_code,
+            )
+        return rows
+
     async def health(self) -> bool:
         try:
             if self.credentials.api_mode == "LOCAL":
