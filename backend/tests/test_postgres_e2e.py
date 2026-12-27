@@ -253,6 +253,9 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
             WHERE m.id=CAST(:id AS uuid)
         """), {"id": mt_message_id})).mappings().one()
     assert state["agg_status"] == "ENROUTE"
+    async with pg() as db:
+        mt_thread_id = (await db.execute(text("SELECT thread_id FROM sms_messages WHERE id=CAST(:id AS uuid)"), {"id": mt_message_id})).scalar_one()
+    assert str(mt_thread_id) == str(mo["thread_id"])
     assert state["status"] == "SUBMITTED"
     assert state["provider_message_id"] == "provider-" + mt_message_id
 
