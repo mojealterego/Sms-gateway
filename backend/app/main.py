@@ -620,6 +620,199 @@ async def get_consent_history(
     return [dict(row) for row in rows.mappings().all()]
 
 
+
+@app.post("/v1/gateways/devices",response_model=GatewayDeviceOut,status_code=201)
+async def create_gateway_device(
+    payload:GatewayDeviceCreateRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    try:
+        result=await gateway_device_registry.create_device(
+            db,
+            tenant_id=tenant,
+            display_name=payload.display_name,
+            api_mode=payload.api_mode,
+            api_base_url=payload.api_base_url,
+            auth_username=payload.auth_username,
+            auth_password=payload.auth_password,
+            webhook_signing_key=payload.webhook_signing_key,
+        )
+    except (ValueError,LookupError) as exc:
+        raise HTTPException(422,str(exc)) from exc
+    return GatewayDeviceOut.model_validate(result)
+
+
+@app.get("/v1/gateways/devices")
+async def list_gateway_devices(
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    return await gateway_device_registry.list_devices(db,tenant_id=tenant)
+
+
+@app.get("/v1/gateways/sims",response_model=list[GatewaySimOut])
+async def list_gateway_sims(
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    rows=await gateway_device_registry.list_sims(db,tenant_id=tenant)
+    return [GatewaySimOut.model_validate(row) for row in rows]
+
+
+@app.patch("/v1/gateways/sims/{sim_id}/pricing")
+async def update_gateway_sim_pricing(
+    sim_id:uuid.UUID,
+    payload:GatewaySimPricingRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    updates=payload.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(422,"At least one SIM pricing or capacity field is required")
+    async with db.begin():
+        current=(await db.execute(text("""
+          SELECT id FROM gateway_sims
+          WHERE id=CAST(:sim AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+          FOR UPDATE
+        """),{"sim":str(sim_id),"tenant":tenant})).scalar_one_or_none()
+        if current is None:
+            raise HTTPException(404,"Android SIM was not found")
+        assignments=[]
+        params={"sim":str(sim_id),"tenant":tenant}
+        for field,value in updates.items():
+            assignments.append(f"{field}=:{field}")
+            params[field]=value
+        await db.execute(
+            text(
+                "UPDATE gateway_sims SET "+", ".join(assignments)+
+                ",updated_at=now() WHERE id=CAST(:sim AS uuid) AND tenant_id=CAST(:tenant AS uuid)"
+            ),
+            params,
+        )
+    return {"id":str(sim_id),"updated_fields":sorted(updates)}
+
+
+@app.put("/v1/gateways/pricing")
+async def update_gateway_tenant_pricing(
+    payload:GatewayTenantPricingRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    await db.execute(text("""
+      INSERT INTO gateway_tenant_pricing(
+        tenant_id,sms_charge_micropln,voice_minute_charge_micropln,updated_at
+      )
+      VALUES(CAST(:tenant AS uuid),:sms,:voice,now())
+      ON CONFLICT(tenant_id)
+      DO UPDATE SET sms_charge_micropln=EXCLUDED.sms_charge_micropln,
+                    voice_minute_charge_micropln=EXCLUDED.voice_minute_charge_micropln,
+                    updated_at=now()
+    """),{
+        "tenant":tenant,
+        "sms":payload.sms_charge_micropln,
+        "voice":payload.voice_minute_charge_micropln,
+    })
+    return {
+        "sms_charge_micropln":payload.sms_charge_micropln,
+        "voice_minute_charge_micropln":payload.voice_minute_charge_micropln,
+        "currency":"PLN",
+    }
+
+
+@app.post("/v1/gateways/costs")
+async def create_gateway_cost_entry(
+    payload:GatewayCostCreateRequest,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    if payload.gateway_device_id is not None:
+        exists=(await db.execute(text("""
+          SELECT 1 FROM gateway_devices
+          WHERE id=CAST(:device AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+        """),{"device":str(payload.gateway_device_id),"tenant":tenant})).scalar_one_or_none()
+        if exists is None:
+            raise HTTPException(404,"Android device was not found")
+    if payload.gateway_sim_id is not None:
+        sim=(await db.execute(text("""
+          SELECT gateway_device_id
+          FROM gateway_sims
+          WHERE id=CAST(:sim AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+        """),{"sim":str(payload.gateway_sim_id),"tenant":tenant})).scalar_one_or_none()
+        if sim is None:
+            raise HTTPException(404,"Android SIM was not found")
+        if payload.gateway_device_id is not None and str(sim)!=str(payload.gateway_device_id):
+            raise HTTPException(422,"SIM does not belong to the supplied Android device")
+    if payload.entry_type=="USER_CHARGE" and payload.direction!="CHARGE":
+        raise HTTPException(422,"USER_CHARGE entries must use direction=CHARGE")
+    if payload.entry_type in {"SIM_SUBSCRIPTION","DEVICE_PURCHASE","TOP_UP"} and payload.direction!="COST":
+        raise HTTPException(422,"SIM, device and top-up expenses must use direction=COST")
+    try:
+        async with db.begin():
+            result=await gateway_cost_ledger.record_manual_entry(
+                db,
+                tenant_id=tenant,
+                entry_type=payload.entry_type,
+                direction=payload.direction,
+                amount_micropln=payload.amount_micropln,
+                external_reference=payload.external_reference,
+                gateway_device_id=str(payload.gateway_device_id) if payload.gateway_device_id else None,
+                gateway_sim_id=str(payload.gateway_sim_id) if payload.gateway_sim_id else None,
+                description=payload.description,
+                quantity=payload.quantity,
+                unit=payload.unit,
+            )
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
+    return result
+
+
+@app.get("/v1/gateways/costs")
+async def list_gateway_costs(
+    from_at:datetime|None=None,
+    to_at:datetime|None=None,
+    limit:int=Query(default=100,ge=1,le=500),
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    if from_at and to_at and from_at>to_at:
+        raise HTTPException(422,"from_at must not be later than to_at")
+    params={
+        "tenant":tenant,
+        "from_at":from_at,
+        "to_at":to_at,
+        "limit":limit,
+    }
+    rows=(await db.execute(text("""
+      SELECT id,gateway_device_id,gateway_sim_id,number_id,message_id,
+             entry_type,direction,amount_micropln,quantity,unit,currency,
+             source,external_reference,description,occurred_at
+      FROM gateway_cost_ledger
+      WHERE tenant_id=CAST(:tenant AS uuid)
+        AND (:from_at IS NULL OR occurred_at>=:from_at)
+        AND (:to_at IS NULL OR occurred_at<=:to_at)
+      ORDER BY occurred_at DESC,id DESC
+      LIMIT :limit
+    """),params)).mappings().all()
+    totals=(await db.execute(text("""
+      SELECT direction,COALESCE(SUM(amount_micropln),0) AS total_micropln
+      FROM gateway_cost_ledger
+      WHERE tenant_id=CAST(:tenant AS uuid)
+        AND (:from_at IS NULL OR occurred_at>=:from_at)
+        AND (:to_at IS NULL OR occurred_at<=:to_at)
+      GROUP BY direction
+    """),params)).mappings().all()
+    total_map={row["direction"]:int(row["total_micropln"]) for row in totals}
+    return {
+        "currency":"PLN",
+        "unit":"microPLN",
+        "cost_micropln":total_map.get("COST",0),
+        "charge_micropln":total_map.get("CHARGE",0),
+        "margin_micropln":total_map.get("CHARGE",0)-total_map.get("COST",0),
+        "entries":[dict(row) for row in rows],
+    }
+
+
 @app.get("/v1/numbers",response_model=list[NumberPoolOut])
 async def list_numbers(tenant:str=Depends(require_api_key),db:AsyncSession=Depends(get_db)):
     result=await db.execute(text("""
