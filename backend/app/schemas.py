@@ -110,6 +110,8 @@ class NumberCreateRequest(APIModel):
     carrier_id: str = Field(min_length=1, max_length=32)
     smpp_cid: str | None = Field(default=None, min_length=1, max_length=64)
     sip_trunk_id: str | None = Field(default=None, min_length=1, max_length=64)
+    sms_transport: Literal["SMPP", "ANDROID"] = "SMPP"
+    gateway_sim_id: UUID | None = None
     daily_sms_cap: int = Field(default=2000, ge=10, le=500000)
     # Capabilities stay disabled until a real carrier integration is verified.
     sms_mt: bool = False
@@ -132,8 +134,16 @@ class NumberCreateRequest(APIModel):
 
     @model_validator(mode="after")
     def validate_capability_endpoints(self):
-        if (self.sms_mt or self.sms_mo) and not self.smpp_cid:
-            raise ValueError("An SMPP connector id is required for SMS capabilities")
+        if self.sms_transport == "ANDROID":
+            if (self.sms_mt or self.sms_mo) and not self.gateway_sim_id:
+                raise ValueError("gateway_sim_id is required for Android SMS capabilities")
+            if self.smpp_cid:
+                raise ValueError("smpp_cid cannot be set for an ANDROID SMS transport")
+        else:
+            if self.gateway_sim_id is not None:
+                raise ValueError("gateway_sim_id is available only for ANDROID SMS transport")
+            if (self.sms_mt or self.sms_mo) and not self.smpp_cid:
+                raise ValueError("An SMPP connector id is required for SMS capabilities")
         if (self.voice_out or self.voice_in) and not self.sip_trunk_id:
             raise ValueError("A SIP trunk id is required for voice capabilities")
         return self
@@ -170,6 +180,9 @@ class NumberPoolOut(APIModel):
     carrier_id: str
     smpp_cid: str | None = None
     sip_trunk_id: str | None = None
+    sms_transport: Literal["SMPP", "ANDROID"] = "SMPP"
+    gateway_sim_id: UUID | None = None
+    sim_number: int | None = Field(default=None, ge=1, le=3)
     capabilities: dict[str, Any]
     status: str
     dlr_health_pct: float = Field(ge=0, le=100)
@@ -301,3 +314,81 @@ class JasminMo(APIModel):
     @classmethod
     def validate_numbers(cls, value: str) -> str:
         return _validate_polish_number(value)
+
+
+class GatewayDeviceCreateRequest(APIModel):
+    display_name: str = Field(min_length=1, max_length=80)
+    api_mode: Literal["LOCAL", "PRIVATE"]
+    api_base_url: str = Field(min_length=8, max_length=512)
+    auth_username: str = Field(min_length=1, max_length=128)
+    auth_password: str = Field(min_length=12, max_length=4096)
+    webhook_signing_key: str = Field(min_length=32, max_length=256)
+
+    @field_validator("display_name", "auth_username")
+    @classmethod
+    def validate_device_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value or any(ord(char) < 32 for char in value):
+            raise ValueError("Device text is invalid")
+        return value
+
+
+class GatewayDeviceOut(APIModel):
+    id: UUID
+    display_name: str
+    api_mode: Literal["LOCAL", "PRIVATE"]
+    status: str
+    callback_url: str
+    registered_webhooks: list[str] = Field(default_factory=list)
+    registration_error_code: str | None = None
+
+
+class GatewaySimOut(APIModel):
+    id: UUID
+    gateway_device_id: UUID
+    device_name: str
+    sim_number: int
+    slot_index: int
+    phone_number: str | None = None
+    carrier_name: str | None = None
+    iccid_last4: str | None = None
+    status: str
+    daily_sms_cap: int
+    daily_sms_sent: int
+    monthly_cost_micropln: int
+    sms_cost_micropln: int
+    last_seen_at: datetime | None = None
+    number_id: UUID | None = None
+    number_status: str | None = None
+    verified_at: datetime | None = None
+
+
+class GatewayCostCreateRequest(APIModel):
+    entry_type: Literal[
+        "SIM_SUBSCRIPTION", "DEVICE_PURCHASE", "TOP_UP", "USER_CHARGE", "ADJUSTMENT"
+    ]
+    direction: Literal["COST", "CHARGE"]
+    amount_micropln: int = Field(ge=0, le=10**15)
+    external_reference: str = Field(min_length=1, max_length=160)
+    gateway_device_id: UUID | None = None
+    gateway_sim_id: UUID | None = None
+    description: str | None = Field(default=None, max_length=240)
+    quantity: float = Field(default=1, ge=0, le=10**9)
+    unit: str = Field(default="item", min_length=1, max_length=24)
+
+
+class GatewaySimPricingRequest(APIModel):
+    daily_sms_cap: int | None = Field(default=None, ge=1, le=500000)
+    monthly_cost_micropln: int | None = Field(default=None, ge=0, le=10**12)
+    sms_cost_micropln: int | None = Field(default=None, ge=0, le=10**12)
+
+
+class GatewayTenantPricingRequest(APIModel):
+    sms_charge_micropln: int = Field(default=0, ge=0, le=10**12)
+    voice_minute_charge_micropln: int = Field(default=0, ge=0, le=10**12)
+
+
+class GatewayWebhookReceipt(APIModel):
+    accepted: bool
+    duplicate: bool = False
+    event_id: str
