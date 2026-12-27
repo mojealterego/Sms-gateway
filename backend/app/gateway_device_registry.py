@@ -333,8 +333,10 @@ class GatewayDeviceRegistry:
                     and (
                         (
                             existing["iccid_fingerprint"] is not None
-                            and iccid_fingerprint is not None
-                            and existing["iccid_fingerprint"] != iccid_fingerprint
+                            and (
+                                iccid_fingerprint is None
+                                or existing["iccid_fingerprint"] != iccid_fingerprint
+                            )
                         )
                         or (
                             existing["phone_number"] is not None
