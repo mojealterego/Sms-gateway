@@ -1181,129 +1181,173 @@ async def _ingest_mo_message(
     content: str,
     *,
     expected_tenant: str | None = None,
+    provider_event_id: str | None = None,
 ) -> dict | None:
-    """Persist inbound SMS, STOP withdrawal and a reply route in one transaction."""
+    """Persist inbound SMS, STOP withdrawal and reply route exactly once."""
     try:
         sender=normalize_e164_pl(remote_e164)
         destination=normalize_e164_pl(pool_e164)
     except HTTPException:
         raise
+    if provider_event_id is not None:
+        if (
+            not isinstance(provider_event_id,str)
+            or not 1 <= len(provider_event_id) <= 128
+            or any(ord(char)<32 for char in provider_event_id)
+        ):
+            raise HTTPException(422,"Invalid Android provider event id")
     try:
         prepared=prepare_inbound_sms(content)
     except InboundSmsValidationError as exc:
         raise HTTPException(422,str(exc)) from exc
-    calculated=prepared
+
+    event_data: dict | None = None
+    tenant: str | None = None
     async with SessionLocal() as db:
         async with db.begin():
-            query=await db.execute(text("""
-              SELECT number_pool.id,number_pool.tenant_id,number_pool.capabilities
-              FROM number_pool
-              JOIN tenants
-                ON tenants.id=number_pool.tenant_id
-               AND tenants.status='ACTIVE'
-              WHERE number_pool.e164_number=:did
-                AND number_pool.status='ACTIVE'
-                AND number_pool.verified_at IS NOT NULL
-                AND number_pool.capabilities->>'sms_mo'='true'
-                AND (
-                    CAST(:expected_tenant AS uuid) IS NULL
-                    OR number_pool.tenant_id=CAST(:expected_tenant AS uuid)
-                )
-              FOR UPDATE OF number_pool
-            """),{"did":destination,"expected_tenant":expected_tenant})
-            number=query.mappings().first()
-            if not number:
-                return None
-
-            tenant=str(number["tenant_id"])
-            number_id=number["id"]
-            thread_id=str(uuid.uuid5(uuid.NAMESPACE_URL,tenant+":"+sender))
-            message_id=str(uuid.uuid4())
-            opted_out=prepared["opted_out"]
-            capabilities=number["capabilities"] or {}
-
-            if capabilities.get("sms_mt") is True:
-                await db.execute(text("""
-                  INSERT INTO sticky_sender_routes(
-                    tenant_id,recipient_e164,number_id,last_activity,expires_at
-                  )
-                  VALUES(CAST(:tenant AS uuid),:recipient,:number,now(),NULL)
-                  ON CONFLICT(tenant_id,recipient_e164)
-                  DO UPDATE SET number_id=EXCLUDED.number_id,
-                                last_activity=now(),expires_at=NULL
-                """),{
-                    "tenant":tenant,
-                    "recipient":sender,
-                    "number":number_id,
-                })
-
-            await db.execute(text("""
-              INSERT INTO sms_messages(
-                id,tenant_id,thread_id,direction,number_id,remote_e164,
-                body,encoding,parts_count,agg_status,finalized_at
-              )
-              VALUES(
-                CAST(:id AS uuid),CAST(:tenant AS uuid),CAST(:thread AS uuid),
-                'MO',:number,:sender,:body,:encoding,:parts,'RECEIVED',now()
-              )
-            """),{
-                "id":message_id,
-                "tenant":tenant,
-                "thread":thread_id,
-                "number":number_id,
-                "sender":sender,
-                "body":calculated["text"],
-                "encoding":calculated["encoding"],
-                "parts":calculated["parts_count"],
-            })
-
-            if opted_out:
-                await db.execute(text("""
-                  INSERT INTO opt_outs(tenant_id,recipient_e164,source)
-                  VALUES(CAST(:tenant AS uuid),:recipient,'SMS_STOP')
-                  ON CONFLICT(tenant_id,recipient_e164) DO NOTHING
-                """),{"tenant":tenant,"recipient":sender})
-                await db.execute(text("""
-                  UPDATE consent_registry
-                  SET status='WITHDRAWN',
-                      withdrawn_at=COALESCE(withdrawn_at,now()),
-                      withdrawn_source=COALESCE(withdrawn_source,'SMS_STOP'),
-                      withdrawal_evidence_reference=COALESCE(
-                        withdrawal_evidence_reference,:message_id
-                      )
+            duplicate=None
+            if provider_event_id is not None and expected_tenant is not None:
+                duplicate=(await db.execute(text("""
+                  SELECT id,thread_id,remote_e164,body,encoding,parts_count,agg_status
+                  FROM sms_messages
                   WHERE tenant_id=CAST(:tenant AS uuid)
-                    AND recipient_e164=:recipient
-                    AND purpose='MARKETING'
-                    AND status='ACTIVE'
-                """),{"tenant":tenant,"recipient":sender,"message_id":message_id})
+                    AND gateway_event_id=:event_id
+                    AND direction='MO'
+                  FOR UPDATE
+                """),{
+                    "tenant":expected_tenant,
+                    "event_id":provider_event_id,
+                })).mappings().first()
+
+            if duplicate is not None:
+                tenant=expected_tenant
+                event_data={
+                    "message_id":str(duplicate["id"]),
+                    "thread_id":str(duplicate["thread_id"]),
+                    "remote_e164":duplicate["remote_e164"],
+                    "pool_number":destination,
+                    "body":duplicate["body"],
+                    "encoding":duplicate["encoding"],
+                    "parts_count":int(duplicate["parts_count"]),
+                    "direction":"MO",
+                    "agg_status":duplicate["agg_status"],
+                    "opted_out":prepared["opted_out"],
+                    "duplicate":True,
+                }
+            else:
+                query=await db.execute(text("""
+                  SELECT number_pool.id,number_pool.tenant_id,number_pool.capabilities
+                  FROM number_pool
+                  JOIN tenants
+                    ON tenants.id=number_pool.tenant_id
+                   AND tenants.status='ACTIVE'
+                  WHERE number_pool.e164_number=:did
+                    AND number_pool.status='ACTIVE'
+                    AND number_pool.verified_at IS NOT NULL
+                    AND number_pool.capabilities->>'sms_mo'='true'
+                    AND (
+                        CAST(:expected_tenant AS uuid) IS NULL
+                        OR number_pool.tenant_id=CAST(:expected_tenant AS uuid)
+                    )
+                  FOR UPDATE OF number_pool
+                """),{"did":destination,"expected_tenant":expected_tenant})
+                number=query.mappings().first()
+                if not number:
+                    return None
+
+                tenant=str(number["tenant_id"])
+                number_id=number["id"]
+                thread_id=str(uuid.uuid5(uuid.NAMESPACE_URL,tenant+":"+sender))
+                message_id=str(uuid.uuid4())
+                opted_out=prepared["opted_out"]
+                capabilities=number["capabilities"] or {}
+
+                if capabilities.get("sms_mt") is True:
+                    await db.execute(text("""
+                      INSERT INTO sticky_sender_routes(
+                        tenant_id,recipient_e164,number_id,last_activity,expires_at
+                      )
+                      VALUES(CAST(:tenant AS uuid),:recipient,:number,now(),NULL)
+                      ON CONFLICT(tenant_id,recipient_e164)
+                      DO UPDATE SET number_id=EXCLUDED.number_id,
+                                    last_activity=now(),expires_at=NULL
+                    """),{
+                        "tenant":tenant,
+                        "recipient":sender,
+                        "number":number_id,
+                    })
+
                 await db.execute(text("""
-                  INSERT INTO consent_events(
-                    tenant_id,recipient_e164,purpose,event_type,source,evidence_reference
+                  INSERT INTO sms_messages(
+                    id,tenant_id,thread_id,direction,number_id,remote_e164,
+                    body,encoding,parts_count,agg_status,finalized_at,gateway_event_id
                   )
                   VALUES(
-                    CAST(:tenant AS uuid),:recipient,'MARKETING','WITHDRAWN',
-                    'SMS_STOP',:evidence
+                    CAST(:id AS uuid),CAST(:tenant AS uuid),CAST(:thread AS uuid),
+                    'MO',:number,:sender,:body,:encoding,:parts,'RECEIVED',now(),:event_id
                   )
                 """),{
+                    "id":message_id,
                     "tenant":tenant,
-                    "recipient":sender,
-                    "evidence":message_id,
+                    "thread":thread_id,
+                    "number":number_id,
+                    "sender":sender,
+                    "body":prepared["text"],
+                    "encoding":prepared["encoding"],
+                    "parts":prepared["parts_count"],
+                    "event_id":provider_event_id,
                 })
 
-            event_data={
-                "message_id":message_id,
-                "thread_id":thread_id,
-                "remote_e164":sender,
-                "pool_number":destination,
-                "body":calculated["text"],
-                "encoding":calculated["encoding"],
-                "parts_count":calculated["parts_count"],
-                "direction":"MO",
-                "agg_status":"RECEIVED",
-                "opted_out":opted_out,
-            }
+                if opted_out:
+                    await db.execute(text("""
+                      INSERT INTO opt_outs(tenant_id,recipient_e164,source)
+                      VALUES(CAST(:tenant AS uuid),:recipient,'SMS_STOP')
+                      ON CONFLICT(tenant_id,recipient_e164) DO NOTHING
+                    """),{"tenant":tenant,"recipient":sender})
+                    await db.execute(text("""
+                      UPDATE consent_registry
+                      SET status='WITHDRAWN',
+                          withdrawn_at=COALESCE(withdrawn_at,now()),
+                          withdrawn_source=COALESCE(withdrawn_source,'SMS_STOP'),
+                          withdrawal_evidence_reference=COALESCE(
+                            withdrawal_evidence_reference,:message_id
+                          )
+                      WHERE tenant_id=CAST(:tenant AS uuid)
+                        AND recipient_e164=:recipient
+                        AND purpose='MARKETING'
+                        AND status='ACTIVE'
+                    """),{"tenant":tenant,"recipient":sender,"message_id":message_id})
+                    await db.execute(text("""
+                      INSERT INTO consent_events(
+                        tenant_id,recipient_e164,purpose,event_type,source,evidence_reference
+                      )
+                      VALUES(
+                        CAST(:tenant AS uuid),:recipient,'MARKETING','WITHDRAWN',
+                        'SMS_STOP',:evidence
+                      )
+                      ON CONFLICT DO NOTHING
+                    """),{
+                        "tenant":tenant,
+                        "recipient":sender,
+                        "evidence":message_id,
+                    })
 
-    await publish_ws_best_effort(tenant,{"type":"sms.received",**event_data})
+                event_data={
+                    "message_id":message_id,
+                    "thread_id":thread_id,
+                    "remote_e164":sender,
+                    "pool_number":destination,
+                    "body":prepared["text"],
+                    "encoding":prepared["encoding"],
+                    "parts_count":prepared["parts_count"],
+                    "direction":"MO",
+                    "agg_status":"RECEIVED",
+                    "opted_out":opted_out,
+                    "duplicate":False,
+                }
+
+    if event_data is not None and tenant is not None:
+        await publish_ws_best_effort(tenant,{"type":"sms.received",**event_data})
     return event_data
 
 
@@ -1508,6 +1552,7 @@ async def _process_android_gateway_event(
             destination,
             content,
             expected_tenant=tenant_id,
+            provider_event_id=str(envelope["id"]),
         )
         if accepted is None:
             raise AndroidWebhookError(
