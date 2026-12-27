@@ -17,6 +17,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import reveal_secret,settings
+from .android_webhook_receiver import AndroidWebhookError,android_webhook_receiver
+from .gateway_device_registry import gateway_device_registry
+from .gateway_cost_ledger import gateway_cost_ledger
+from .gateway_health_monitor import run_gateway_health_monitor
+from .sim_number_pool import sim_number_pool
 from .db import SessionLocal,close_resources,get_db,get_redis,init_resources
 from .dlr_state import aggregate_dlr_states, resolve_dlr_transition
 from .freeswitch_esl import FreeSwitchESL,FreeSwitchError
@@ -26,7 +31,7 @@ from .jasmin_mo import JasminMoError,parse_native_mo
 from .logging_security import QuerySecretRedactionFilter
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
-from .schemas import (ConsentCreate,ConsentWithdrawalRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
+from .schemas import (ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewaySimOut,GatewaySimPricingRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
 from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_sip_digest_ha1,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
 from .sms_utils import calculate_segments,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
@@ -162,6 +167,10 @@ async def lifespan(_:FastAPI):
             run_webhook_outbox_worker(worker_stop),
             name="customer-webhook-outbox",
         ),
+        asyncio.create_task(
+            run_gateway_health_monitor(worker_stop),
+            name="android-gateway-health-monitor",
+        ),
     ]
     try:
         yield
@@ -181,6 +190,28 @@ app=FastAPI(title="PL Telco Gateway",version="0.1.0",lifespan=lifespan)
 app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:8080","http://localhost:5173"],
     allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],
     allow_headers=["Authorization","Content-Type","Idempotency-Key","X-Jasmin-Signature"])
+
+
+@app.post("/internal/android/webhooks/{device_id}")
+async def android_gateway_webhook(
+    device_id: str,
+    request: Request,
+    x_signature: str = Header(default="", alias="X-Signature"),
+    x_timestamp: str = Header(default="", alias="X-Timestamp"),
+):
+    raw_body = await request.body()
+    try:
+        result = await android_webhook_receiver.handle(
+            device_id=device_id,
+            raw_body=raw_body,
+            signature=x_signature,
+            timestamp=x_timestamp,
+            process_event=_process_android_gateway_event,
+        )
+    except AndroidWebhookError as exc:
+        raise HTTPException(exc.http_status, exc.error_code) from exc
+    return result
+
 
 @app.get("/health/live")
 async def health_live():
@@ -1108,6 +1139,281 @@ async def jasmin_native_mo(request:Request, token:str|None=None):
     if result is None:
         logger.warning("jasmin_native_mo_unknown_or_inactive_did")
     return PlainTextResponse("ACK/Jasmin",status_code=200)
+
+
+
+async def _process_android_gateway_event(
+    tenant_id: str,
+    device_id: str,
+    envelope: dict,
+) -> None:
+    event_type = envelope["event"]
+    provider_device_id = envelope["deviceId"]
+    payload = envelope["payload"]
+
+    if event_type == "app:started":
+        sim_cards = payload.get("simCards", payload.get("sim_cards", []))
+        if not isinstance(sim_cards, list):
+            raise AndroidWebhookError(
+                "Android app-started event has invalid SIM inventory",
+                http_status=422,
+                error_code="ANDROID_SIM_INVENTORY_INVALID",
+            )
+        async with SessionLocal() as db:
+            await gateway_device_registry.sync_sim_cards(
+                db,
+                tenant_id=tenant_id,
+                device_id=device_id,
+                provider_device_id=provider_device_id,
+                sim_cards=sim_cards,
+            )
+        await publish_ws_best_effort(
+            tenant_id,
+            {
+                "type": "gateway.device_status",
+                "device_id": device_id,
+                "status": "ONLINE",
+                "sim_count": len(sim_cards),
+            },
+        )
+        return
+
+    if event_type == "system:ping":
+        async with SessionLocal() as db:
+            async with db.begin():
+                result = await db.execute(
+                    text("""
+                      UPDATE gateway_devices
+                      SET provider_device_id=COALESCE(provider_device_id,:provider_id),
+                          status='ONLINE',
+                          last_seen_at=now(),
+                          last_health_ok_at=now(),
+                          last_error_code=NULL,
+                          updated_at=now()
+                      WHERE id=CAST(:device AS uuid)
+                        AND tenant_id=CAST(:tenant AS uuid)
+                        AND (provider_device_id IS NULL OR provider_device_id=:provider_id)
+                      RETURNING id
+                    """),
+                    {
+                        "provider_id": provider_device_id,
+                        "device": device_id,
+                        "tenant": tenant_id,
+                    },
+                )
+                if result.scalar_one_or_none() is None:
+                    raise AndroidWebhookError(
+                        "Android provider device identity does not match registered device",
+                        http_status=403,
+                        error_code="ANDROID_DEVICE_ID_MISMATCH",
+                    )
+        return
+
+    if event_type == "sms:received":
+        try:
+            sim_number = int(payload["simNumber"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AndroidWebhookError(
+                "Android inbound SMS is missing a valid SIM number",
+                http_status=422,
+                error_code="ANDROID_MO_SIM_NUMBER_INVALID",
+            ) from exc
+        message_value = payload.get("message")
+        if isinstance(message_value, dict):
+            content = message_value.get("text", message_value.get("body"))
+        elif isinstance(message_value, str):
+            content = message_value
+        else:
+            content = payload.get("text")
+        sender = payload.get("sender")
+        recipient = payload.get("recipient")
+
+        if not isinstance(sender, str) or not isinstance(content, str) or not content:
+            raise AndroidWebhookError(
+                "Android inbound SMS is missing sender or text",
+                http_status=422,
+                error_code="ANDROID_MO_PAYLOAD_INVALID",
+            )
+
+        async with SessionLocal() as db:
+            sim = await gateway_device_registry.resolve_sim(
+                db,
+                device_id=device_id,
+                sim_number=sim_number,
+            )
+        if sim is None:
+            raise AndroidWebhookError(
+                "Android inbound SMS references an unknown SIM",
+                http_status=503,
+                error_code="ANDROID_MO_SIM_NOT_SYNCED",
+            )
+        if str(sim["tenant_id"]) != tenant_id:
+            raise AndroidWebhookError(
+                "Android SIM tenant does not match device tenant",
+                http_status=403,
+                error_code="ANDROID_MO_TENANT_MISMATCH",
+            )
+        sim_number_e164 = sim["phone_number"]
+        if not isinstance(sim_number_e164, str):
+            raise AndroidWebhookError(
+                "Android SIM has no configured E.164 number",
+                http_status=503,
+                error_code="ANDROID_MO_SIM_NUMBER_UNCONFIGURED",
+            )
+        destination = recipient.strip() if isinstance(recipient, str) and recipient.strip() else sim_number_e164
+        try:
+            destination = normalize_e164_pl(destination)
+            sender = normalize_e164_pl(sender)
+        except HTTPException as exc:
+            raise AndroidWebhookError(
+                "Android MO contains invalid Polish phone numbers",
+                http_status=422,
+                error_code="ANDROID_MO_NUMBER_INVALID",
+            ) from exc
+        if destination != sim_number_e164:
+            raise AndroidWebhookError(
+                "Android MO destination does not match the SIM inventory",
+                http_status=403,
+                error_code="ANDROID_MO_DESTINATION_MISMATCH",
+            )
+
+        accepted = await _ingest_mo_message(
+            sender,
+            destination,
+            content,
+            expected_tenant=tenant_id,
+        )
+        if accepted is None:
+            raise AndroidWebhookError(
+                "Android MO number is not active, verified and SMS-MO capable",
+                http_status=503,
+                error_code="ANDROID_MO_NUMBER_NOT_READY",
+            )
+        return
+
+    if event_type in {"sms:sent", "sms:delivered", "sms:failed", "sms:cancelled"}:
+        message_id = payload.get("messageId") or payload.get("id")
+        if not isinstance(message_id, str):
+            raise AndroidWebhookError(
+                "Android SMS event has no message identifier",
+                http_status=422,
+                error_code="ANDROID_SMS_MESSAGE_ID_MISSING",
+            )
+        try:
+            normalized_message_id = str(uuid.UUID(message_id))
+        except (ValueError, TypeError) as exc:
+            raise AndroidWebhookError(
+                "Android SMS event message identifier is invalid",
+                http_status=422,
+                error_code="ANDROID_SMS_MESSAGE_ID_INVALID",
+            ) from exc
+        if normalized_message_id != message_id:
+            raise AndroidWebhookError(
+                "Android SMS event message identifier is not canonical",
+                http_status=422,
+                error_code="ANDROID_SMS_MESSAGE_ID_INVALID",
+            )
+
+        status_map = {
+            "sms:sent": "SENT",
+            "sms:delivered": "DELIVRD",
+            "sms:failed": "FAILED",
+            "sms:cancelled": "FAILED",
+        }
+        next_status = status_map[event_type]
+        async with SessionLocal() as db:
+            async with db.begin():
+                row = (await db.execute(
+                    text("""
+                      SELECT m.id,m.tenant_id,m.number_id,m.parts_count,m.agg_status,
+                             n.gateway_sim_id,n.e164_number,s.gateway_device_id,
+                             s.sms_cost_micropln
+                      FROM sms_messages m
+                      JOIN number_pool n ON n.id=m.number_id
+                      JOIN gateway_sims s ON s.id=n.gateway_sim_id
+                      WHERE m.id=CAST(:message AS uuid)
+                        AND m.tenant_id=CAST(:tenant AS uuid)
+                        AND m.direction='MT'
+                        AND n.sms_transport='ANDROID'
+                        AND s.gateway_device_id=CAST(:device AS uuid)
+                      FOR UPDATE OF m
+                    """),
+                    {
+                        "message": normalized_message_id,
+                        "tenant": tenant_id,
+                        "device": device_id,
+                    },
+                )).mappings().first()
+                if row is None:
+                    raise AndroidWebhookError(
+                        "Android SMS message correlation is not ready",
+                        http_status=503,
+                        error_code="ANDROID_SMS_CORRELATION_NOT_READY",
+                    )
+
+                current = row["agg_status"]
+                if event_type == "sms:sent":
+                    allowed = {"QUEUED", "ENROUTE", "UNKNOWN"}
+                    aggregate = "SENT" if current in allowed else current
+                elif event_type == "sms:delivered":
+                    aggregate = "FAILED" if current == "FAILED" else "DELIVRD"
+                else:
+                    aggregate = "DELIVRD" if current == "DELIVRD" else "FAILED"
+
+                await db.execute(
+                    text("""
+                      UPDATE sms_messages
+                      SET agg_status=:status,
+                          provider_message_id=COALESCE(provider_message_id,:provider_id),
+                          finalized_at=CASE
+                            WHEN :status IN ('DELIVRD','FAILED')
+                            THEN COALESCE(finalized_at,now())
+                            ELSE finalized_at
+                          END
+                      WHERE id=CAST(:message AS uuid)
+                    """),
+                    {
+                        "status": aggregate,
+                        "provider_id": normalized_message_id,
+                        "message": normalized_message_id,
+                    },
+                )
+                event_data = {
+                    "message_id": normalized_message_id,
+                    "agg_status": aggregate,
+                    "provider_message_id": normalized_message_id,
+                    "transport": "ANDROID",
+                    "provider_event": event_type,
+                }
+                await enqueue_sms_webhook(
+                    db,
+                    normalized_message_id,
+                    event_type.replace(":", "."),
+                    event_data,
+                )
+                if event_type == "sms:sent":
+                    await gateway_cost_ledger.record_android_sms(
+                        db,
+                        tenant_id=tenant_id,
+                        device_id=device_id,
+                        sim_id=str(row["gateway_sim_id"]),
+                        number_id=str(row["number_id"]),
+                        message_id=normalized_message_id,
+                        segment_count=int(row["parts_count"]),
+                        sms_cost_micropln=int(row["sms_cost_micropln"]),
+                    )
+
+        await publish_ws_best_effort(
+            tenant_id,
+            {"type": "sms.status", **event_data},
+        )
+        return
+
+    raise AndroidWebhookError(
+        "Unsupported Android gateway event",
+        http_status=422,
+        error_code="ANDROID_WEBHOOK_EVENT",
+    )
 
 
 @app.post("/v1/dev/simulate-mo")
