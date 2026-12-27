@@ -209,7 +209,7 @@ def test_local_http_is_rejected_for_lan_and_public_ip_is_rejected(monkeypatch):
             "https://gateway.example.test",
             api_mode="LOCAL",
         )
-    with pytest.raises(ValueError, match="outside"):
+    with pytest.raises(ValueError, match="private, loopback or VPN"):
         validate_android_gateway_base_url(
             "https://8.8.8.8:8080",
             api_mode="LOCAL",
