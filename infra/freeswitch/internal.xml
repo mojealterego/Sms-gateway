@@ -1,0 +1,48 @@
+<profile name="internal">
+  <gateways>
+    <X-PRE-PROCESS cmd="include" data="internal/*.xml"/>
+  </gateways>
+
+  <aliases>
+    <alias name="default"/>
+  </aliases>
+
+  <domains>
+    <domain name="$\${domain}" parse="false"/>
+  </domains>
+
+  <settings>
+    <param name="debug" value="0"/>
+    <param name="sip-port" value="5080"/>
+    <param name="tls-sip-port" value="5081"/>
+    <param name="sip-ip" value="$\${local_ip_v4}"/>
+    <param name="rtp-ip" value="$\${local_ip_v4}"/>
+    <param name="ext-sip-ip" value="$\${external_sip_ip}"/>
+    <param name="ext-rtp-ip" value="$\${external_rtp_ip}"/>
+
+    <param name="context" value="default"/>
+    <param name="dialplan" value="XML"/>
+    <param name="auth-calls" value="false"/>
+    <param name="auth-all-packets" value="false"/>
+    <param name="accept-blind-reg" value="false"/>
+    <param name="apply-inbound-acl" value="trusted-sip-peers"/>
+
+    <param name="inbound-codec-prefs" value="OPUS,PCMA,PCMU"/>
+    <param name="outbound-codec-prefs" value="OPUS,PCMA,PCMU"/>
+    <param name="rtp-timeout-sec" value="60"/>
+    <param name="rtp-hold-timeout-sec" value="1800"/>
+    <param name="rtp-rewrite-timestamps" value="true"/>
+    <param name="rtp-autoflush-during-bridge" value="true"/>
+
+    <!-- FreeSWITCH sends SIP requests for registered browser agents through Kamailio.
+         The pl_carrier gateway has its own provider proxy and bypasses this route. -->
+    <param name="outbound-proxy" value="sip:kamailio:5060;transport=tcp"/>
+
+    <param name="tls" value="true"/>
+    <param name="tls-only" value="false"/>
+    <param name="tls-version" value="$\${sip_tls_version}"/>
+    <param name="tls-cert-dir" value="/etc/freeswitch/tls"/>
+    <param name="tls-verify-date" value="true"/>
+    <param name="tls-verify-policy" value="all"/>
+  </settings>
+</profile>
