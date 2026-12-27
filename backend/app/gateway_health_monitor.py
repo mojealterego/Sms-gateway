@@ -6,7 +6,7 @@ import logging
 
 from sqlalchemy import text
 
-from .android_gateway import AndroidGatewayProvider
+from .android_gateway import ANDROID_WEBHOOK_EVENTS, AndroidGatewayProvider
 from .config import settings
 from .db import SessionLocal
 from .gateway_device_registry import gateway_device_registry
@@ -42,9 +42,24 @@ async def monitor_gateway_devices_once() -> dict[str, int]:
                 )
                 await db.rollback()
             provider = AndroidGatewayProvider(credentials)
-            healthy = await provider.health()
-            status = "ONLINE" if healthy else "OFFLINE"
-            error_code = None if healthy else "ANDROID_HEALTH_CHECK_FAILED"
+            callback_url = (
+                settings.android_gateway_webhook_base_url.rstrip("/")
+                + "/internal/android/webhooks/"
+                + device_id
+            )
+            registered = await provider.register_webhooks(
+                callback_url,
+                device_id=device_id,
+            )
+            webhooks_ready = set(registered) == set(ANDROID_WEBHOOK_EVENTS)
+            reachable = await provider.health()
+            healthy = webhooks_ready and reachable
+            status = "ONLINE" if healthy else "PENDING" if reachable else "OFFLINE"
+            error_code = (
+                None if healthy
+                else "ANDROID_WEBHOOK_REGISTRATION_INCOMPLETE" if reachable
+                else "ANDROID_HEALTH_CHECK_FAILED"
+            )
         except Exception as exc:
             healthy = False
             status = "OFFLINE"
