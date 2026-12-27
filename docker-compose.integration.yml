@@ -1,6 +1,6 @@
-# Disposable PostgreSQL database for the backend integration suite.
-# Start: docker compose -f docker-compose.integration.yml up -d
-# Stop and discard all test data: docker compose -f docker-compose.integration.yml down -v
+# Isolated infrastructure for backend PostgreSQL + RabbitMQ E2E tests.
+# Start: docker compose -f docker-compose.integration.yml up -d --wait
+# Stop and discard test data: docker compose -f docker-compose.integration.yml down -v
 services:
   postgres-test:
     image: postgres:17-alpine
@@ -20,4 +20,18 @@ services:
       test: ["CMD-SHELL", "pg_isready -U sms_gateway_test -d sms_gateway_test"]
       interval: 3s
       timeout: 3s
+      retries: 30
+
+  rabbitmq-test:
+    image: rabbitmq:3.13-alpine
+    hostname: rabbitmq-test
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5673:5672"
+    tmpfs:
+      - /var/lib/rabbitmq:rw,noexec,nosuid,size=256m
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 3s
+      timeout: 5s
       retries: 30

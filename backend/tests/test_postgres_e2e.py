@@ -244,15 +244,26 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
                 "key": idempotency_key,
             })
 
-    await sms_queue.process_sms_job(mt_message_id)
-
-    async with pg() as db:
-        state = (await db.execute(text("""
-            SELECT m.agg_status,o.status,m.provider_message_id
-            FROM sms_messages m JOIN sms_outbound_outbox o ON o.message_id=m.id
-            WHERE m.id=CAST(:id AS uuid)
-        """), {"id": mt_message_id})).mappings().one()
+    # Use the real durable RabbitMQ publisher and consumer. Only the handset
+    # network boundary is replaced with a deterministic provider response.
+    monkeypatch.setattr(
+        sms_queue.settings,
+        "rabbitmq_url",
+        "amqp://guest:guest@127.0.0.1:5673/",
+    )
+    stop = asyncio.Event()
+    consumer_task = asyncio.create_task(sms_queue.run_sms_outbound_worker(stop))
+    publisher_task = asyncio.create_task(sms_queue.publish_pending_sms_jobs(stop))
+    try:
+        state = await _wait_for_submitted_sms(pg, mt_message_id, timeout_seconds=25)
+    finally:
+        stop.set()
+        for task in (publisher_task, consumer_task):
+            task.cancel()
+        await asyncio.gather(publisher_task, consumer_task, return_exceptions=True)
+        await sms_queue.queue_broker.close()
     assert state["agg_status"] == "ENROUTE"
+    assert state["attempts"] == 1
     async with pg() as db:
         mt_thread_id = (await db.execute(text("SELECT thread_id FROM sms_messages WHERE id=CAST(:id AS uuid)"), {"id": mt_message_id})).scalar_one()
     assert str(mt_thread_id) == str(mo["thread_id"])
@@ -289,6 +300,25 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
     assert final["dlr_state"] == "DELIVRD"
     assert final["done_at"] is not None
     assert final["status"] == "SUBMITTED"
+
+
+async def _wait_for_submitted_sms(sessions, message_id: str, *, timeout_seconds: float):
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    last_state = None
+    while asyncio.get_running_loop().time() < deadline:
+        async with sessions() as db:
+            last_state = (await db.execute(text("""
+                SELECT m.agg_status,o.status,o.attempts,m.provider_message_id
+                FROM sms_messages m
+                JOIN sms_outbound_outbox o ON o.message_id=m.id
+                WHERE m.id=CAST(:id AS uuid)
+            """), {"id": message_id})).mappings().one()
+        if last_state["status"] == "SUBMITTED":
+            return last_state
+        if last_state["status"] in {"FAILED", "UNKNOWN"}:
+            raise AssertionError(f"RabbitMQ worker ended in {last_state['status']}")
+        await asyncio.sleep(0.1)
+    raise TimeoutError(f"RabbitMQ SMS job was not submitted; last state={last_state!r}")
 
 
 async def _noop(*args, **kwargs):
