@@ -360,6 +360,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_gateway_sims_tenant_id
     ON gateway_sims (tenant_id,id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_number_pool_tenant_id
     ON number_pool (tenant_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sms_messages_tenant_id
+    ON sms_messages (tenant_id,id);
 
 DO $$
 BEGIN
@@ -391,6 +393,46 @@ BEGIN
             FOREIGN KEY (tenant_id,gateway_device_id)
             REFERENCES gateway_devices (tenant_id,id)
             ON DELETE CASCADE NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname='fk_gateway_cost_ledger_device_tenant'
+    ) THEN
+        ALTER TABLE gateway_cost_ledger
+            ADD CONSTRAINT fk_gateway_cost_ledger_device_tenant
+            FOREIGN KEY (tenant_id,gateway_device_id)
+            REFERENCES gateway_devices (tenant_id,id)
+            ON DELETE RESTRICT NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname='fk_gateway_cost_ledger_sim_tenant'
+    ) THEN
+        ALTER TABLE gateway_cost_ledger
+            ADD CONSTRAINT fk_gateway_cost_ledger_sim_tenant
+            FOREIGN KEY (tenant_id,gateway_sim_id)
+            REFERENCES gateway_sims (tenant_id,id)
+            ON DELETE RESTRICT NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname='fk_gateway_cost_ledger_number_tenant'
+    ) THEN
+        ALTER TABLE gateway_cost_ledger
+            ADD CONSTRAINT fk_gateway_cost_ledger_number_tenant
+            FOREIGN KEY (tenant_id,number_id)
+            REFERENCES number_pool (tenant_id,id)
+            ON DELETE RESTRICT NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname='fk_gateway_cost_ledger_message_tenant'
+    ) THEN
+        ALTER TABLE gateway_cost_ledger
+            ADD CONSTRAINT fk_gateway_cost_ledger_message_tenant
+            FOREIGN KEY (tenant_id,message_id)
+            REFERENCES sms_messages (tenant_id,id)
+            ON DELETE RESTRICT NOT VALID;
     END IF;
 END;
 $$;
