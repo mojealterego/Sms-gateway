@@ -700,20 +700,21 @@ async def update_gateway_tenant_pricing(
     tenant:str=Depends(require_api_key),
     db:AsyncSession=Depends(get_db),
 ):
-    await db.execute(text("""
-      INSERT INTO gateway_tenant_pricing(
-        tenant_id,sms_charge_micropln,voice_minute_charge_micropln,updated_at
-      )
-      VALUES(CAST(:tenant AS uuid),:sms,:voice,now())
-      ON CONFLICT(tenant_id)
-      DO UPDATE SET sms_charge_micropln=EXCLUDED.sms_charge_micropln,
-                    voice_minute_charge_micropln=EXCLUDED.voice_minute_charge_micropln,
-                    updated_at=now()
-    """),{
-        "tenant":tenant,
-        "sms":payload.sms_charge_micropln,
-        "voice":payload.voice_minute_charge_micropln,
-    })
+    async with db.begin():
+        await db.execute(text("""
+          INSERT INTO gateway_tenant_pricing(
+            tenant_id,sms_charge_micropln,voice_minute_charge_micropln,updated_at
+          )
+          VALUES(CAST(:tenant AS uuid),:sms,:voice,now())
+          ON CONFLICT(tenant_id)
+          DO UPDATE SET sms_charge_micropln=EXCLUDED.sms_charge_micropln,
+                        voice_minute_charge_micropln=EXCLUDED.voice_minute_charge_micropln,
+                        updated_at=now()
+        """),{
+            "tenant":tenant,
+            "sms":payload.sms_charge_micropln,
+            "voice":payload.voice_minute_charge_micropln,
+        })
     return {
         "sms_charge_micropln":payload.sms_charge_micropln,
         "voice_minute_charge_micropln":payload.voice_minute_charge_micropln,
