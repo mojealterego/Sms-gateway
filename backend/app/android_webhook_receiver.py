@@ -200,12 +200,43 @@ class AndroidWebhookReceiver:
                 error_code="ANDROID_WEBHOOK_ID_MISMATCH",
             )
 
+        if not 1 <= len(provider_device_id) <= 21:
+            raise AndroidWebhookError(
+                "Android provider device id is outside the supported length",
+                http_status=400,
+                error_code="ANDROID_DEVICE_ID_INVALID",
+            )
         if expected_provider_id and not hmac.compare_digest(expected_provider_id, provider_device_id):
             raise AndroidWebhookError(
                 "Android provider device identity mismatch",
                 http_status=403,
                 error_code="ANDROID_DEVICE_ID_MISMATCH",
             )
+
+        # Bind the first authenticated Local API event to one provider device ID.
+        # This prevents a second handset sharing the same webhook key from taking over.
+        async with SessionLocal() as db:
+            async with db.begin():
+                bound = await db.execute(
+                    text("""
+                      UPDATE gateway_devices
+                      SET provider_device_id=COALESCE(provider_device_id,:provider_id),
+                          updated_at=now()
+                      WHERE id=CAST(:device AS uuid)
+                        AND (provider_device_id IS NULL OR provider_device_id=:provider_id)
+                      RETURNING id
+                    """),
+                    {
+                        "provider_id": provider_device_id,
+                        "device": normalized_device_id,
+                    },
+                )
+                if bound.scalar_one_or_none() is None:
+                    raise AndroidWebhookError(
+                        "Android provider device is already bound to another device identity",
+                        http_status=403,
+                        error_code="ANDROID_DEVICE_ID_MISMATCH",
+                    )
 
         tenant_id = await self._claim_event(
             device_id=normalized_device_id,
