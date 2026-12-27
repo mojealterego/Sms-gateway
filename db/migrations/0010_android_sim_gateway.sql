@@ -114,8 +114,8 @@ CREATE TABLE IF NOT EXISTS gateway_tenant_pricing (
 CREATE TABLE IF NOT EXISTS gateway_cost_ledger (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID REFERENCES tenants(id) ON DELETE RESTRICT,
-    gateway_device_id UUID REFERENCES gateway_devices(id) ON DELETE SET NULL,
-    gateway_sim_id UUID REFERENCES gateway_sims(id) ON DELETE SET NULL,
+    gateway_device_id UUID REFERENCES gateway_devices(id) ON DELETE RESTRICT,
+    gateway_sim_id UUID REFERENCES gateway_sims(id) ON DELETE RESTRICT,
     number_id UUID REFERENCES number_pool(id) ON DELETE SET NULL,
     message_id UUID REFERENCES sms_messages(id) ON DELETE SET NULL,
     entry_type VARCHAR(24) NOT NULL
@@ -141,4 +141,26 @@ CREATE INDEX IF NOT EXISTS ix_gateway_cost_ledger_device_date
     ON gateway_cost_ledger (gateway_device_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS ix_gateway_cost_ledger_type_date
     ON gateway_cost_ledger (entry_type, occurred_at DESC);
+
+
+
+-- Cost and charge records are immutable audit entries.
+CREATE OR REPLACE FUNCTION prevent_gateway_cost_ledger_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'gateway_cost_ledger is append-only; corrections must use an ADJUSTMENT entry'
+        USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_gateway_cost_ledger_immutable ON gateway_cost_ledger;
+CREATE TRIGGER trg_gateway_cost_ledger_immutable
+BEFORE UPDATE OR DELETE ON gateway_cost_ledger
+FOR EACH ROW
+EXECUTE FUNCTION prevent_gateway_cost_ledger_mutation();
+
+COMMENT ON TABLE gateway_cost_ledger IS
+    'Append-only audit ledger in PLN micro-units. Correct entries with a new ADJUSTMENT, never mutate history.';
 
