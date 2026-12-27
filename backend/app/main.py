@@ -1637,6 +1637,8 @@ async def _process_android_gateway_event(
                             http_status=422,
                             error_code="ANDROID_PARTS_COUNT_INVALID",
                         ) from exc
+                    if reported_parts == -1:
+                        reported_parts = int(row["parts_count"])
                     if reported_parts != int(row["parts_count"]) or not 1 <= reported_parts <= 10:
                         raise AndroidWebhookError(
                             "Android partsCount does not match the queued SMS segmentation",
