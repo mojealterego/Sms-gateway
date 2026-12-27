@@ -196,7 +196,7 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
 
     async with pg() as db:
         mo = (await db.execute(text("""
-            SELECT id,direction,body,agg_status,gateway_event_id
+            SELECT id,thread_id,direction,body,agg_status,gateway_event_id
             FROM sms_messages
             WHERE tenant_id=CAST(:tenant AS uuid) AND direction='MO'
               AND gateway_event_id LIKE 'mo-%'
@@ -230,7 +230,7 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
                 )
             """), {
                 "id": mt_message_id, "tenant": seeded["tenant_id"],
-                "thread": mo["thread_id"] if "thread_id" in mo else str(uuid.uuid4()),
+                "thread": str(mo["thread_id"]),
                 "number": seeded["number_id"],
             })
             await db.execute(text("""
