@@ -9,7 +9,7 @@ RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 RUN_DIR="$ARTIFACT_ROOT/postgres-e2e-$RUN_ID"
 mkdir -p "$RUN_DIR"
 
-PROJECT_NAME="sms-gateway-e2e-$(date -u +%Y%m%d%H%M%S)-$-${RANDOM}${RANDOM}"
+PROJECT_NAME="sms-gateway-e2e-$(date -u +%Y%m%d%H%M%S)-$$-${RANDOM}${RANDOM}"
 COMPOSE=(docker compose --project-name "$PROJECT_NAME" -f "$COMPOSE_FILE")
 STACK_ATTEMPTED=0
 
