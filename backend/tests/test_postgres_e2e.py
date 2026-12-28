@@ -293,7 +293,7 @@ async def test_postgres_android_mo_to_mt_submission_and_final_dlr(pg, monkeypatc
     monkeypatch.setattr(
         sms_queue.settings,
         "rabbitmq_url",
-        "amqp://guest:guest@127.0.0.1:5673/",
+        "amqp://sms_gateway_e2e:sms_gateway_e2e_test_only@127.0.0.1:5673/",
     )
     stop = asyncio.Event()
     consumer_task = asyncio.create_task(sms_queue.run_sms_outbound_worker(stop))
@@ -457,7 +457,7 @@ async def test_postgres_duplicate_rabbitmq_delivery_submits_android_sms_once(pg,
     monkeypatch.setattr(
         sms_queue.settings,
         "rabbitmq_url",
-        "amqp://guest:guest@127.0.0.1:5673/",
+        "amqp://sms_gateway_e2e:sms_gateway_e2e_test_only@127.0.0.1:5673/",
     )
     monkeypatch.setattr(sms_queue.ws_manager, "publish", _noop)
 
@@ -587,7 +587,7 @@ async def test_postgres_rabbitmq_dead_letter_and_preclaim_retry(pg, monkeypatch)
     monkeypatch.setattr(
         sms_queue.settings,
         "rabbitmq_url",
-        "amqp://guest:guest@127.0.0.1:5673/",
+        "amqp://sms_gateway_e2e:sms_gateway_e2e_test_only@127.0.0.1:5673/",
     )
     monkeypatch.setattr(sms_queue.ws_manager, "publish", _noop)
 

@@ -25,6 +25,9 @@ services:
   rabbitmq-test:
     image: rabbitmq:3.13-alpine
     hostname: rabbitmq-test
+    environment:
+      RABBITMQ_DEFAULT_USER: sms_gateway_e2e
+      RABBITMQ_DEFAULT_PASS: sms_gateway_e2e_test_only
     ports:
       - "127.0.0.1:5673:5672"
     tmpfs:
