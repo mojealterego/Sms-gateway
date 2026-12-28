@@ -1,10 +1,10 @@
 # Isolated infrastructure for backend PostgreSQL + RabbitMQ E2E tests.
+# One-shot services: do not resurrect an interrupted test stack after Docker restarts.
 # Start: docker compose -f docker-compose.integration.yml up -d --wait
 # Stop and discard test data: docker compose -f docker-compose.integration.yml down -v
 services:
   postgres-test:
     image: postgres:17-alpine
-    restart: unless-stopped
     environment:
       POSTGRES_DB: sms_gateway_test
       POSTGRES_USER: sms_gateway_test
@@ -25,7 +25,6 @@ services:
   rabbitmq-test:
     image: rabbitmq:3.13-alpine
     hostname: rabbitmq-test
-    restart: unless-stopped
     ports:
       - "127.0.0.1:5673:5672"
     tmpfs:
