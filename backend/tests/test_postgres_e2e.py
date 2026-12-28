@@ -45,10 +45,15 @@ async def pg(monkeypatch):
         parsed_database_url.hostname not in {"127.0.0.1", "localhost"}
         or parsed_database_url.port != 55432
         or database_name != "sms_gateway_test"
+        or parsed_database_url.username != "sms_gateway_test"
+        or parsed_database_url.password != "sms_gateway_test_only"
+        or parsed_database_url.query
+        or parsed_database_url.fragment
     ):
         pytest.fail(
-            "PostgreSQL E2E tests require the isolated loopback database "
-            "sms_gateway_test on port 55432 from docker-compose.integration.yml"
+            "PostgreSQL E2E tests require the dedicated disposable loopback "
+            "database sms_gateway_test on port 55432 with the test-only "
+            "sms_gateway_test credentials from docker-compose.integration.yml"
         )
 
     engine = create_async_engine(database_url, pool_size=8, max_overflow=8)
@@ -57,10 +62,12 @@ async def pg(monkeypatch):
     monkeypatch.setattr("app.main.SessionLocal", sessions)
     monkeypatch.setattr("app.sms_queue.SessionLocal", sessions)
 
-    async with engine.connect() as connection:
-        await connection.execute(text("SELECT 1"))
-    yield sessions
-    await engine.dispose()
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+        yield sessions
+    finally:
+        await engine.dispose()
 
 
 async def _seed_android_gateway(sessions, monkeypatch):
