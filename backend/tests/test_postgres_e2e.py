@@ -151,18 +151,21 @@ async def test_postgres_concurrent_webhook_claim_and_attempt_fencing(pg, monkeyp
     seeded = await _seed_android_gateway(pg, monkeypatch)
     receiver = AndroidWebhookReceiver()
     event_id = "concurrent-" + str(uuid.uuid4())
-    results = await asyncio.gather(
-        receiver._claim_event(
-            device_id=seeded["device_id"],
-            provider_event_id=event_id,
-            event_type="sms:received",
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            receiver._claim_event(
+                device_id=seeded["device_id"],
+                provider_event_id=event_id,
+                event_type="sms:received",
+            ),
+            receiver._claim_event(
+                device_id=seeded["device_id"],
+                provider_event_id=event_id,
+                event_type="sms:received",
+            ),
+            return_exceptions=True,
         ),
-        receiver._claim_event(
-            device_id=seeded["device_id"],
-            provider_event_id=event_id,
-            event_type="sms:received",
-        ),
-        return_exceptions=True,
+        timeout=15,
     )
     claims = [item for item in results if isinstance(item, tuple)]
     errors = [item for item in results if isinstance(item, AndroidWebhookError)]
