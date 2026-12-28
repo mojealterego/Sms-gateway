@@ -43,7 +43,7 @@ Kontrole implementacyjne runnera (nie zastępują wykonania E2E):
 - [x] RabbitMQ używa dedykowanego konta testowego; wszystkie testy łączą się z tym samym kontem, bez konta `guest`.
 - [x] Lokalnie sprawdzono składnię YAML Compose, ekspansję nazwy projektu i parser raportu pytest dla PASS/SKIP/FAIL/braku podsumowania.
 - [x] Bramka parsera odrzuca również wynik z `deselected`; obrazy są pobierane tylko przy braku lokalnego cache, chyba że jawnie ustawiono `PULL_TEST_IMAGES=1`.
-- [x] Runner sprawdza dokładne wersje pięciu kluczowych zależności Python i zapisuje je do artefaktów.
+- [x] Runner sprawdza dokładne wersje wszystkich 14 zależności przypiętych w `requirements.txt` i `requirements-dev.txt` oraz zapisuje je do artefaktów.
 - [x] Runner automatycznie wybiera repozytoryjne `.venv`; README używa izolowanego środowiska zamiast instalacji pakietów globalnie.
 - [x] Parser raportu pytest wydzielono do modułu i objęto 11 testami `unittest`; runner uruchamia je przed Dockerem. Nie zwiększają liczby czterech testów PostgreSQL/RabbitMQ.
 - [x] Lokalnie uruchomiono preflight na Python 3.13.5: `unittest` 11/11 PASS, `py_compile` PASS, `bash -n` PASS, parsowanie YAML Compose i asercje portów/healthchecków PASS; parser odrzuca też nieznane kategorie.

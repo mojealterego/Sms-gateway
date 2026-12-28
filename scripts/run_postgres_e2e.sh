@@ -94,11 +94,20 @@ from importlib import metadata, util
 import sys
 
 required = {
+    "fastapi": ("fastapi", "0.115.6"),
+    "uvicorn": ("uvicorn", "0.32.1"),
+    "asyncpg": ("asyncpg", "0.30.0"),
+    "redis": ("redis", "5.2.1"),
+    "aio-pika": ("aio_pika", "9.5.4"),
+    "httpx": ("httpx", "0.28.1"),
+    "pydantic": ("pydantic", "2.10.3"),
+    "pydantic-settings": ("pydantic_settings", "2.7.0"),
+    "python-multipart": ("multipart", "0.0.20"),
+    "SQLAlchemy": ("sqlalchemy", "2.0.40"),
+    "PyJWT": ("jwt", "2.10.1"),
+    "cryptography": ("cryptography", "44.0.2"),
     "pytest": ("pytest", "8.3.5"),
     "pytest-asyncio": ("pytest_asyncio", "0.26.0"),
-    "SQLAlchemy": ("sqlalchemy", "2.0.40"),
-    "asyncpg": ("asyncpg", "0.30.0"),
-    "aio-pika": ("aio_pika", "9.5.4"),
 }
 missing = []
 mismatched = []
