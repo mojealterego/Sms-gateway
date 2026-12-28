@@ -3,7 +3,13 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 COMPOSE_FILE="$ROOT_DIR/docker-compose.integration.yml"
-PYTHON_BIN="${PYTHON_BIN:-python3}"
+if [[ -z "${PYTHON_BIN:-}" ]]; then
+    if [[ -x "$ROOT_DIR/.venv/bin/python" ]]; then
+        PYTHON_BIN="$ROOT_DIR/.venv/bin/python"
+    else
+        PYTHON_BIN="python3"
+    fi
+fi
 ARTIFACT_ROOT="${E2E_ARTIFACT_DIR:-$ROOT_DIR/.e2e-results}"
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 RUN_DIR="$ARTIFACT_ROOT/postgres-e2e-$RUN_ID"

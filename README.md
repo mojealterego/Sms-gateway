@@ -385,9 +385,13 @@ Testy wymagają **oddzielnej, jednorazowej bazy PostgreSQL**. Nie uruchamiaj ich
 Uruchom z katalogu głównego repozytorium:
 
 ```bash
-python3 -m pip install -r backend/requirements-dev.txt
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r backend/requirements-dev.txt
 bash scripts/run_postgres_e2e.sh
 ```
+
+Runner automatycznie używa `.venv/bin/python`, jeśli środowisko istnieje; można wskazać inny interpreter przez `PYTHON_BIN=/ścieżka/do/python`.
 
 Runner sprawdza Docker Engine, Docker Compose, obecność i dokładne wersje przypiętych bibliotek Python (`pytest`, `pytest-asyncio`, SQLAlchemy, `asyncpg`, `aio-pika`) oraz konfigurację Compose; czeka na healthchecki, zapisuje wersje klienta/serwera, identyfikatory i digesty obrazów, pełny wynik pytest oraz logi kontenerów. Każde uruchomienie dostaje unikalną nazwę projektu Compose, więc sprzątanie `down -v` nie usuwa stosu innego uruchomienia. Runner odrzuca wynik inny niż dokładnie 4 passed, 0 skipped/deselected i 0 failed/error/xfail/xpass. Obrazy pobiera tylko wtedy, gdy brakuje ich lokalnie; `PULL_TEST_IMAGES=1` wymusza ich aktualizację. Domyślnie po teście usuwa wyłącznie własny projekt integracyjny. Artefakty trafiają do `.e2e-results/`; można zmienić katalog przez `E2E_ARTIFACT_DIR`. Ustaw `KEEP_TEST_INFRA=1` wyłącznie wtedy, gdy chcesz pozostawić izolowane kontenery do diagnostyki. Test nie może być uruchamiany na bazie produkcyjnej.
 
