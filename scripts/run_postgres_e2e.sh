@@ -9,7 +9,8 @@ RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 RUN_DIR="$ARTIFACT_ROOT/postgres-e2e-$RUN_ID"
 mkdir -p "$RUN_DIR"
 
-COMPOSE=(docker compose --project-name sms-gateway-postgres-e2e -f "$COMPOSE_FILE")
+PROJECT_NAME="sms-gateway-e2e-$(date -u +%Y%m%d%H%M%S)-$-${RANDOM}${RANDOM}"
+COMPOSE=(docker compose --project-name "$PROJECT_NAME" -f "$COMPOSE_FILE")
 STACK_ATTEMPTED=0
 
 log() {
@@ -41,6 +42,8 @@ cleanup() {
 }
 
 trap cleanup EXIT
+
+log "Unikalny projekt Compose: $PROJECT_NAME"
 
 if [[ ! -f "$COMPOSE_FILE" ]]; then
     log "Brak pliku docker-compose.integration.yml."
