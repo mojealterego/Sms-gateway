@@ -37,3 +37,7 @@ services:
       interval: 3s
       timeout: 5s
       retries: 30
+
+networks:
+  default:
+    internal: true

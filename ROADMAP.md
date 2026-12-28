@@ -39,6 +39,7 @@ Sandbox jest wyłącznie emulatorem API i stanu. Nie może wysyłać prawdziwych
 Kontrole implementacyjne runnera (nie zastępują wykonania E2E):
 - [x] Każde uruchomienie otrzymuje unikalną nazwę projektu Compose; `down -v` działa tylko na projekcie danego uruchomienia.
 - [x] PostgreSQL i RabbitMQ są jednorazowe, używają pamięci tymczasowej i nie mają polityki automatycznego restartu.
+- [x] Domyślna sieć testowa Compose jest `internal: true` i blokuje egress kontenerów; połączenia hosta pozostają ograniczone do opublikowanych portów loopback.
 - [x] RabbitMQ używa dedykowanego konta testowego; wszystkie testy łączą się z tym samym kontem, bez konta `guest`.
 - [x] Lokalnie sprawdzono składnię YAML Compose, ekspansję nazwy projektu i parser raportu pytest dla PASS/SKIP/FAIL/braku podsumowania.
 - [x] Bramka parsera odrzuca również wynik z `deselected`; obrazy są pobierane tylko przy braku lokalnego cache, chyba że jawnie ustawiono `PULL_TEST_IMAGES=1`.

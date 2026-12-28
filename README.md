@@ -380,7 +380,7 @@ The HTTP client sends the calculated SMPP `coding` value (0 for GSM7, 8 for UCS2
 
 ### PostgreSQL E2E: concurrency i pełny cykl SMS
 
-Testy wymagają **oddzielnej, jednorazowej bazy PostgreSQL**. Przed startem infrastruktury runner uruchamia jednostkowe testy parsera raportu pytest; ten preflight nie zastępuje testów integracyjnych. Nie uruchamiaj ich na bazie produkcyjnej ani na bazie zawierającej dane użytkowników. Kontenery testowe używają db/init.sql, PostgreSQL na porcie loopback 55432 i RabbitMQ na porcie loopback 5673; dane usług są przechowywane w pamięci tymczasowej.
+Testy wymagają **oddzielnej, jednorazowej bazy PostgreSQL**. Przed startem infrastruktury runner uruchamia jednostkowe testy parsera raportu pytest; ten preflight nie zastępuje testów integracyjnych. Nie uruchamiaj ich na bazie produkcyjnej ani na bazie zawierającej dane użytkowników. Kontenery testowe używają db/init.sql, PostgreSQL na porcie loopback 55432 i RabbitMQ na porcie loopback 5673; dane usług są przechowywane w pamięci tymczasowej. Domyślna sieć Compose ma `internal: true`, więc kontenery nie mają wyjścia do Internetu; host nadal łączy się z opublikowanymi portami loopback.
 
 Uruchom z katalogu głównego repozytorium:
 
