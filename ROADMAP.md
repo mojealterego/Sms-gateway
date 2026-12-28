@@ -42,6 +42,7 @@ Kontrole implementacyjne runnera (nie zastępują wykonania E2E):
 - [x] RabbitMQ używa dedykowanego konta testowego; wszystkie testy łączą się z tym samym kontem, bez konta `guest`.
 - [x] Lokalnie sprawdzono składnię YAML Compose, ekspansję nazwy projektu i parser raportu pytest dla PASS/SKIP/FAIL/braku podsumowania.
 - [x] Bramka parsera odrzuca również wynik z `deselected`; obrazy są pobierane tylko przy braku lokalnego cache, chyba że jawnie ustawiono `PULL_TEST_IMAGES=1`.
+- [x] Runner sprawdza dokładne wersje pięciu kluczowych zależności Python i zapisuje je do artefaktów.
 - [ ] Pełne uruchomienie Dockera oraz czterech testów PostgreSQL/RabbitMQ pozostaje niewykonane.
 
 ### O-01 — Kontrakty domenowe i tryby biznesowe

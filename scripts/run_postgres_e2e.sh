@@ -77,16 +77,41 @@ fi
 } > "$RUN_DIR/environment.txt" 2>&1
 
 if ! "$PYTHON_BIN" - <<'PY' > "$RUN_DIR/python-dependencies.txt" 2>&1
-import importlib.util
+from importlib import metadata, util
 import sys
 
-required = ("pytest", "pytest_asyncio", "sqlalchemy", "asyncpg", "aio_pika")
-missing = [name for name in required if importlib.util.find_spec(name) is None]
-if missing:
-    print("Missing Python modules: " + ", ".join(missing))
+required = {
+    "pytest": ("pytest", "8.3.5"),
+    "pytest-asyncio": ("pytest_asyncio", "0.26.0"),
+    "SQLAlchemy": ("sqlalchemy", "2.0.40"),
+    "asyncpg": ("asyncpg", "0.30.0"),
+    "aio-pika": ("aio_pika", "9.5.4"),
+}
+missing = []
+mismatched = []
+for distribution, (module, expected_version) in required.items():
+    if util.find_spec(module) is None:
+        missing.append(distribution)
+        continue
+    try:
+        actual_version = metadata.version(distribution)
+    except metadata.PackageNotFoundError:
+        missing.append(f"{distribution} (metadata unavailable)")
+        continue
+    print(f"{distribution}={actual_version}")
+    if actual_version != expected_version:
+        mismatched.append(
+            f"{distribution}: expected {expected_version}, found {actual_version}"
+        )
+
+if missing or mismatched:
+    if missing:
+        print("Missing Python dependencies: " + ", ".join(missing))
+    if mismatched:
+        print("Python dependency version mismatch: " + "; ".join(mismatched))
     print("Install with: python -m pip install -r backend/requirements-dev.txt")
     sys.exit(1)
-print("All PostgreSQL/RabbitMQ E2E Python dependencies are available.")
+print("All PostgreSQL/RabbitMQ E2E Python dependency versions match the lock-pinned requirements.")
 PY
 then
     cat "$RUN_DIR/python-dependencies.txt"
