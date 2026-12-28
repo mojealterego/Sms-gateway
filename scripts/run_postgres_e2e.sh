@@ -100,8 +100,11 @@ fi
 
 STACK_ATTEMPTED=1
 "${COMPOSE[@]}" down -v --remove-orphans > "$RUN_DIR/compose-preclean.log" 2>&1 || true
-"${COMPOSE[@]}" pull
-"${COMPOSE[@]}" up -d --wait
+if [[ "${PULL_TEST_IMAGES:-0}" == "1" ]]; then
+    log "PULL_TEST_IMAGES=1: pobieram aktualne obrazy testowe."
+    "${COMPOSE[@]}" pull
+fi
+"${COMPOSE[@]}" up -d --wait --pull missing
 
 {
     printf 'compose_services:\n'
@@ -132,7 +135,7 @@ if ! "$PYTHON_BIN" - "$RUN_DIR/pytest.log" <<'PY'
 import sys
 from pathlib import Path
 
-categories = ("passed", "failed", "skipped", "error", "xfailed", "xpassed")
+categories = ("passed", "failed", "skipped", "deselected", "error", "xfailed", "xpassed")
 lines = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
 
 def is_summary(line):
@@ -157,7 +160,7 @@ for index, item in enumerate(parts[:-1]):
 print("pytest_summary=" + summary)
 print("pytest_counts=" + repr(counts))
 if counts["passed"] != 4 or any(counts[key] for key in categories if key != "passed"):
-    print("Expected exactly 4 passed and 0 skipped/failed/errors/xfail/xpass.")
+    print("Expected exactly 4 passed and 0 skipped/deselected/failed/errors/xfail/xpass.")
     sys.exit(1)
 PY
 then
