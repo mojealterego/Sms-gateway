@@ -47,7 +47,7 @@ Kontrole implementacyjne runnera (nie zastępują wykonania E2E):
 - [x] Runner automatycznie wybiera repozytoryjne `.venv`; README używa izolowanego środowiska zamiast instalacji pakietów globalnie.
 - [x] Parser raportu pytest wydzielono do modułu i objęto 11 testami `unittest`; runner uruchamia je przed Dockerem. Nie zwiększają liczby czterech testów PostgreSQL/RabbitMQ.
 - [x] Lokalnie uruchomiono preflight na Python 3.13.5: `unittest` 11/11 PASS, `py_compile` PASS, `bash -n` PASS, parsowanie YAML Compose i asercje portów/healthchecków PASS; parser odrzuca też nieznane kategorie.
-- [x] Uruchomiono runner bez Docker jako test fail-closed: preflight 9/9 PASS, oczekiwany kod wyjścia 127, artefakt diagnostyczny utworzony.
+- [x] Uruchomiono runner bez Docker jako test fail-closed: preflight 11/11 PASS, oczekiwany kod wyjścia 127, artefakt diagnostyczny utworzony.
 - [ ] Pełne uruchomienie Dockera oraz czterech testów PostgreSQL/RabbitMQ pozostaje niewykonane.
 
 ### O-01 — Kontrakty domenowe i tryby biznesowe
