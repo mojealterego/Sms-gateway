@@ -44,6 +44,7 @@ Kontrole implementacyjne runnera (nie zastępują wykonania E2E):
 - [x] Bramka parsera odrzuca również wynik z `deselected`; obrazy są pobierane tylko przy braku lokalnego cache, chyba że jawnie ustawiono `PULL_TEST_IMAGES=1`.
 - [x] Runner sprawdza dokładne wersje pięciu kluczowych zależności Python i zapisuje je do artefaktów.
 - [x] Runner automatycznie wybiera repozytoryjne `.venv`; README używa izolowanego środowiska zamiast instalacji pakietów globalnie.
+- [x] Parser raportu pytest wydzielono do modułu i objęto 9 testami `unittest`; runner uruchamia je przed Dockerem. Nie zwiększają liczby czterech testów PostgreSQL/RabbitMQ.
 - [ ] Pełne uruchomienie Dockera oraz czterech testów PostgreSQL/RabbitMQ pozostaje niewykonane.
 
 ### O-01 — Kontrakty domenowe i tryby biznesowe

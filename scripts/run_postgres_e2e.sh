@@ -56,6 +56,13 @@ if [[ ! -f "$COMPOSE_FILE" ]]; then
     exit 2
 fi
 
+if ! "$PYTHON_BIN" "$ROOT_DIR/scripts/tests/test_validate_pytest_summary.py" > "$RUN_DIR/summary-parser-tests.log" 2>&1; then
+    cat "$RUN_DIR/summary-parser-tests.log"
+    log "Testy jednostkowe parsera pytest nie przeszły."
+    exit 70
+fi
+cat "$RUN_DIR/summary-parser-tests.log"
+
 if ! command -v docker >/dev/null 2>&1; then
     log "Brak Docker CLI. O-00 wymaga Docker Engine oraz Docker Compose v2."
     exit 127
@@ -152,7 +159,7 @@ set +e
     cd "$ROOT_DIR/backend"
     export TEST_DATABASE_URL='postgresql+asyncpg://sms_gateway_test:sms_gateway_test_only@127.0.0.1:55432/sms_gateway_test'
     export PYTHONPATH=.
-    "$PYTHON_BIN" -m pytest -m postgres_e2e -q
+    "$PYTHON_BIN" -m pytest -m postgres_e2e -q --color=no
 ) 2>&1 | tee "$RUN_DIR/pytest.log"
 pipeline_status=$?
 set -e
@@ -162,40 +169,8 @@ if (( pipeline_status != 0 )); then
     exit "$pipeline_status"
 fi
 
-if ! "$PYTHON_BIN" - "$RUN_DIR/pytest.log" <<'PY'
-import sys
-from pathlib import Path
-
-categories = ("passed", "failed", "skipped", "deselected", "error", "xfailed", "xpassed")
-lines = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
-
-def is_summary(line):
-    parts = line.replace(",", "").split()
-    return any(
-        parts[index].isdigit() and parts[index + 1] in categories
-        for index in range(len(parts) - 1)
-    )
-
-summaries = [line.strip() for line in lines if is_summary(line)]
-if not summaries:
-    print("Missing pytest summary; refusing to mark O-00 as passed.")
-    sys.exit(1)
-
-summary = summaries[-1]
-parts = summary.replace(",", "").split()
-counts = {category: 0 for category in categories}
-for index, item in enumerate(parts[:-1]):
-    if item.isdigit() and parts[index + 1] in counts:
-        counts[parts[index + 1]] += int(item)
-
-print("pytest_summary=" + summary)
-print("pytest_counts=" + repr(counts))
-if counts["passed"] != 4 or any(counts[key] for key in categories if key != "passed"):
-    print("Expected exactly 4 passed and 0 skipped/deselected/failed/errors/xfail/xpass.")
-    sys.exit(1)
-PY
-then
-    log "O-00 NIEZALICZONE: oczekiwano dokładnie 4 passed i 0 skipped."
+if ! "$PYTHON_BIN" "$ROOT_DIR/scripts/validate_pytest_summary.py" "$RUN_DIR/pytest.log"; then
+    log "O-00 NIEZALICZONE: oczekiwano dokładnie 4 passed i 0 błędów/pominięć."
     exit 1
 fi
 
