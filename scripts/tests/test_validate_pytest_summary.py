@@ -61,6 +61,20 @@ class PytestSummaryParserTests(unittest.TestCase):
         self.assertIn("xfailed", report)
         self.assertIn("xpassed", report)
 
+    def test_rejects_unknown_summary_categories(self):
+        valid, report = validate_pytest_log(
+            "============================== 4 passed, 1 flaky in 1.24s =============================="
+        )
+        self.assertFalse(valid)
+        self.assertIn("unexpected", report)
+
+    def test_rejects_malformed_summary_trailing_tokens(self):
+        self.assertIsNone(
+            parse_pytest_summary(
+                "============================== 4 passed in 1.24s extra =============================="
+            )
+        )
+
     def test_rejects_missing_or_noncanonical_summary(self):
         for log_text in ("", "4 passed in 1.24s", "no tests ran in 0.00s"):
             with self.subTest(log_text=log_text):

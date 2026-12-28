@@ -8,7 +8,7 @@ from pathlib import Path
 
 EXPECTED_PASSED = 4
 SUMMARY_LINE = re.compile(r"^\s*=+\s*(?P<body>.*?)\s*=+\s*$")
-DURATION = re.compile(r"\bin\s+\d+(?:\.\d+)?s\b")
+SUMMARY_BODY = re.compile(r"^(?P<counts>.+?)\s+in\s+\d+(?:\.\d+)?s$")
 CATEGORY_ALIASES = {
     "passed": "passed",
     "failed": "failed",
@@ -19,7 +19,7 @@ CATEGORY_ALIASES = {
     "xfailed": "xfailed",
     "xpassed": "xpassed",
 }
-CATEGORIES = ("passed", "failed", "skipped", "deselected", "error", "xfailed", "xpassed")
+CATEGORIES = ("passed", "failed", "skipped", "deselected", "error", "xfailed", "xpassed", "unexpected")
 
 
 def parse_pytest_summary(log_text: str) -> tuple[str, dict[str, int]] | None:
@@ -29,29 +29,30 @@ def parse_pytest_summary(log_text: str) -> tuple[str, dict[str, int]] | None:
         match = SUMMARY_LINE.fullmatch(line)
         if match is None:
             continue
-        body = match.group("body")
-        if DURATION.search(body):
-            candidates.append((line.strip(), body))
+        body_match = SUMMARY_BODY.fullmatch(match.group("body"))
+        if body_match is not None:
+            candidates.append((line.strip(), body_match.group("counts")))
 
     if not candidates:
         return None
 
-    summary_line, body = candidates[-1]
-    tokens = body.replace(",", " ").split()
-    counts = {category: 0 for category in CATEGORIES}
-    found_count = False
-
-    for index, token in enumerate(tokens[:-1]):
-        if not token.isdigit():
-            continue
-        category = CATEGORY_ALIASES.get(tokens[index + 1].lower())
-        if category is None:
-            continue
-        counts[category] += int(token)
-        found_count = True
-
-    if not found_count:
+    summary_line, counts_text = candidates[-1]
+    tokens = counts_text.replace(",", " ").split()
+    if not tokens or len(tokens) % 2:
         return None
+
+    counts = {category: 0 for category in CATEGORIES}
+    for index in range(0, len(tokens), 2):
+        amount_text, label = tokens[index], tokens[index + 1].lower()
+        if not amount_text.isdigit():
+            return None
+        amount = int(amount_text)
+        category = CATEGORY_ALIASES.get(label)
+        if category is not None:
+            counts[category] += amount
+        elif label not in {"warning", "warnings"}:
+            counts["unexpected"] += amount
+
     return summary_line, counts
 
 
@@ -73,7 +74,7 @@ def validate_pytest_log(log_text: str) -> tuple[bool, str]:
     }
     if counts["passed"] != EXPECTED_PASSED or non_pass_counts:
         report_lines.append(
-            "Expected exactly 4 passed and 0 skipped/deselected/failed/errors/xfail/xpass."
+            "Expected exactly 4 passed; all other test outcomes and unknown summary categories must be zero."
         )
         return False, "\n".join(report_lines)
     return True, "\n".join(report_lines)
