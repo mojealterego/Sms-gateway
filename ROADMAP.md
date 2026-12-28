@@ -36,6 +36,13 @@ Sandbox jest wyłącznie emulatorem API i stanu. Nie może wysyłać prawdziwych
 - [ ] Potwierdzić: niepoprawna koperta trafia do DLQ; błąd przed zatwierdzeniem claimu jest ponawiany; duplikat joba powoduje jedną wysyłkę; MO → MT → DLR kończy się poprawnym stanem.
 - [ ] Zapisać wersje obrazów, logi testów bez sekretów i wynik komend. Nie deklarować PASS na podstawie statycznej kontroli kodu.
 
+Kontrole implementacyjne runnera (nie zastępują wykonania E2E):
+- [x] Każde uruchomienie otrzymuje unikalną nazwę projektu Compose; `down -v` działa tylko na projekcie danego uruchomienia.
+- [x] PostgreSQL i RabbitMQ są jednorazowe, używają pamięci tymczasowej i nie mają polityki automatycznego restartu.
+- [x] RabbitMQ używa dedykowanego konta testowego; wszystkie testy łączą się z tym samym kontem, bez konta `guest`.
+- [x] Lokalnie sprawdzono składnię YAML Compose, ekspansję nazwy projektu i parser raportu pytest dla PASS/SKIP/FAIL/braku podsumowania.
+- [ ] Pełne uruchomienie Dockera oraz czterech testów PostgreSQL/RabbitMQ pozostaje niewykonane.
+
 ### O-01 — Kontrakty domenowe i tryby biznesowe
 - [ ] Dodać enumy/kontrakty `PRIVATE`, `BYOS_SAAS`, `PREPAID_WALLET` oraz subskrypcji.
 - [ ] Rozszerzyć istniejące `tenants` migracją `0011_...`; nie dodawać nowej tabeli tenants.
