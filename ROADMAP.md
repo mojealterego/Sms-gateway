@@ -36,6 +36,8 @@ Sandbox jest wyłącznie emulatorem API i stanu. Nie może wysyłać prawdziwych
 - [ ] Potwierdzić: niepoprawna koperta trafia do DLQ; błąd przed zatwierdzeniem claimu jest ponawiany; duplikat joba powoduje jedną wysyłkę; MO → MT → DLR kończy się poprawnym stanem.
 - [ ] Zapisać wersje obrazów, logi testów bez sekretów i wynik komend. Nie deklarować PASS na podstawie statycznej kontroli kodu.
 
+- [x] Dodano fail-closed bootstrap dla hosta Debian 13: weryfikuje systemd, cgroup v2, capability i DNS przed zmianami; instaluje Docker Engine + Compose v2 z oficjalnego repozytorium, tworzy `.venv` i instaluje zależności przypięte w `backend/requirements-dev.txt`. PostgreSQL 17 i RabbitMQ 3.13 pozostają usługami izolowanego Compose. Lokalna kontrola `bash -n` PASS; test ograniczonego kontenera kończy się kodem 78 przed zmianami systemowymi. Instalacja na pełnym hoście i cztery testy E2E pozostają niewykonane.
+
 Kontrole implementacyjne runnera (nie zastępują wykonania E2E):
 - [x] Każde uruchomienie otrzymuje unikalną nazwę projektu Compose; `down -v` działa tylko na projekcie danego uruchomienia.
 - [x] PostgreSQL i RabbitMQ są jednorazowe, używają pamięci tymczasowej i nie mają polityki automatycznego restartu.
