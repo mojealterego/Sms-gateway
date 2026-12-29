@@ -56,6 +56,11 @@ if [[ ! -f "$COMPOSE_FILE" ]]; then
     exit 2
 fi
 
+if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+    log "Nie znaleziono interpretera: $PYTHON_BIN"
+    exit 127
+fi
+
 if ! "$PYTHON_BIN" "$ROOT_DIR/scripts/tests/test_validate_pytest_summary.py" > "$RUN_DIR/summary-parser-tests.log" 2>&1; then
     cat "$RUN_DIR/summary-parser-tests.log"
     log "Testy jednostkowe parsera pytest nie przeszły."
@@ -65,11 +70,6 @@ cat "$RUN_DIR/summary-parser-tests.log"
 
 if ! command -v docker >/dev/null 2>&1; then
     log "Brak Docker CLI. O-00 wymaga Docker Engine oraz Docker Compose v2."
-    exit 127
-fi
-
-if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
-    log "Nie znaleziono interpretera: $PYTHON_BIN"
     exit 127
 fi
 
