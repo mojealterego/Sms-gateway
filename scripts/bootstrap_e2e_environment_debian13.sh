@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN_E2E=1
 
-case "\${1:-}" in
+case "${1:-}" in
   "") ;;
   --install-only) RUN_E2E=0 ;;
   *) printf 'Użycie: %s [--install-only]\n' "$0" >&2; exit 64 ;;
@@ -21,7 +21,7 @@ fi
 [[ -r /etc/os-release ]] || die 78 'Nie można odczytać /etc/os-release.'
 # shellcheck disable=SC1091
 . /etc/os-release
-[[ "\${ID:-}" == debian && "\${VERSION_ID:-}" == 13 ]] || die 78 'Skrypt obsługuje wyłącznie Debian 13 (Trixie).'
+[[ "${ID:-}" == debian && "${VERSION_ID:-}" == 13 ]] || die 78 'Skrypt obsługuje wyłącznie Debian 13 (Trixie).'
 
 # Docker Engine needs a real host init/cgroup environment. Never try to install
 # Docker into a restricted application container where the daemon cannot start.
@@ -62,7 +62,7 @@ Types: deb
 URIs: https://download.docker.com/linux/debian
 Suites: trixie
 Components: stable
-Architectures: \${ARCH}
+Architectures: ${ARCH}
 Signed-By: /etc/apt/keyrings/docker.asc
 EOF
 
