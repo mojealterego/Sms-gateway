@@ -181,6 +181,8 @@ services:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
       - ./secrets/android-gateway:/run/secrets/android-gateway:ro
+      - ${OMEGA_SOCKET_MOUNT:-/run/omega/sms-gateway.sock}:/run/omega/sms-gateway.sock:ro
+      - ${OMEGA_HOST_SECRET_MOUNT:-/etc/omega/sms-gateway.host.secret}:/etc/omega/sms-gateway.host.secret:ro
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
