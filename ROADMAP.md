@@ -323,3 +323,17 @@ Status O-00R: **IMPLEMENTED — ROOTLESS PROCESS RUNTIME VERIFIED**.
 - [ ] Brak pull/push do zewnętrznego registry, overlayfs snapshotter i pełnej sieci kontenerowej; te elementy wymagają kolejnego etapu oraz uprawnień hosta.
 
 Status O-00R.1: **IMPLEMENTED — OCI LOCAL BUILD/RUN VERIFIED; KERNEL FEATURES FAIL-CLOSED**.
+
+
+## O-00R.2 — registry, snapshotter, virtual network i integracja źródeł (2026-12-31)
+
+- [x] Dodano offline OCI registry z push/pull, tagami, deduplikacją blobów i kontrolą digestów.
+- [x] Dodano snapshotter overlay-aware z fallbackiem userspace copy-on-write, whiteouts i ochroną path traversal.
+- [x] Dodano deterministyczny userspace virtual network: subnet, endpoint allocation, aliases, DNS-like resolve i env metadata.
+- [x] Compose może dołączać usługi do `omega_network` i przekazywać `OMEGA_SERVICE_IP`.
+- [x] Zintegrowano 10 dostarczonych artefaktów przez jawny rejestr polityk: Twilio local emulator jako TEST_ONLY, OnlineSim/SMS-MAN jako EXTERNAL_PROVIDER, UI/media/network sources jako FRONTEND/TOOLING_ONLY.
+- [x] Żaden zewnętrzny token, publiczny numer OTP ani niezweryfikowany provider nie został włączony do produkcyjnego runtime.
+- [x] Testy registry/snapshot/network: **5 passed**; testy source integration: **11 passed**.
+- [ ] Brak uprzywilejowanego veth/DNS bridge i zewnętrznego OCI registry; obecna sieć jest deterministyczną warstwą userspace.
+
+Status O-00R.2: **IMPLEMENTED — LOCAL REGISTRY/SNAPSHOT/NETWORK VERIFIED; EXTERNAL PROVIDERS GATED**.
