@@ -8,7 +8,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from omega_engine import EngineError, RootlessEngine
+try:
+    from .omega_engine import EngineError, RootlessEngine
+except ImportError:  # direct script execution
+    from omega_engine import EngineError, RootlessEngine
 
 
 class ComposeError(RuntimeError):
