@@ -464,6 +464,26 @@ async def create_reverse_email_alias_endpoint(payload: dict, tenant: str = Depen
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.post("/v1/virtual-phone/email/resolve-reverse-alias")
+async def resolve_reverse_email_alias(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
+    reverse_alias = str(payload.get("reverse_alias", "")).strip().lower()
+    if not reverse_alias.startswith("ra+") or "@" not in reverse_alias:
+        raise HTTPException(422, "invalid reverse alias")
+    row = (await db.execute(text("""
+        SELECT owner_alias, contact_email, active
+        FROM reverse_email_aliases
+        WHERE tenant_id=CAST(:tenant AS uuid) AND reverse_alias=:reverse_alias
+    """), {"tenant": tenant, "reverse_alias": reverse_alias})).mappings().first()
+    if not row or not row["active"]:
+        raise HTTPException(404, "reverse alias not found or inactive")
+    return {
+        "reverse_alias": reverse_alias,
+        "owner_alias": row["owner_alias"],
+        "contact_email": row["contact_email"],
+        "active": True,
+    }
+
+
 @app.post("/v1/virtual-phone/calls")
 async def create_virtual_call(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
     call_id = str(payload.get("call_id") or uuid.uuid4())
