@@ -18,3 +18,16 @@ Własny rootless odpowiednik Docker Engine/Compose dla lokalnego uruchamiania Sm
     python -m runtime.omega_compose -f runtime/omega-compose.json up
 
 Runtime nie pobiera obrazów z Internetu, nie uruchamia shella i nie udaje dostępności cgroups. `userns` oraz cgroups są używane wyłącznie po pozytywnym wykryciu i jawnej konfiguracji.
+## Privileged host/executor
+
+- `omega_privileged_host.py` runs as a narrowly scoped root host agent over Unix socket.
+- `omega_executor.py` remains unprivileged and signs requests with the shared host secret.
+- Allowed operations are limited to capability probe, network plan/apply/remove and cgroup create/attach.
+- No shell execution, arbitrary argv, TCP listener or unrestricted filesystem operation is exposed.
+- `install_privileged_host.sh` installs a systemd unit with `CAP_NET_ADMIN` and `CAP_SYS_ADMIN` only.
+
+Installation must be performed on the target Linux host as root:
+
+    sudo bash runtime/install_privileged_host.sh /opt/sms-gateway
+
+The current hosted executor cannot install or start this unit because it has no capability bounding set and `no-new-privs=1`.
