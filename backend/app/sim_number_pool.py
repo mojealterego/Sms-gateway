@@ -14,8 +14,8 @@ class SimNumberPool:
         *,
         tenant_id: str,
         gateway_sim_id: str,
-        number_id: str,
-        source_e164: str,
+        number_id: str | None = None,
+        source_e164: str | None = None,
         parts_count: int,
     ) -> dict[str, Any]:
         if not 1 <= parts_count <= 10:
@@ -32,7 +32,7 @@ class SimNumberPool:
             {"sim": gateway_sim_id, "tenant": tenant_id},
         )).mappings().first()
         if owner is None:
-            raise LookupError("Android SIM is not registered for this tenant")
+            raise LookupError("Android SIM/device is offline or not registered for this tenant")
 
         device = (await db.execute(
             text("""
