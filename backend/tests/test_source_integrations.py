@@ -9,7 +9,7 @@ from app.source_integrations import (
 
 def test_all_supplied_artifacts_have_explicit_roles():
     sources = source_integration_registry.all()
-    assert len(sources) == 10
+    assert len(sources) == 15
     assert {source.policy for source in sources} == {
         SourcePolicy.TEST_ONLY,
         SourcePolicy.EXTERNAL_PROVIDER,
