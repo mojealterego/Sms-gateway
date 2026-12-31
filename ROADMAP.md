@@ -290,7 +290,7 @@ Dowód runa: https://github.com/mojealterego/Sms-gateway/actions/runs/5290721934
 ## O-03 — unified transport contract (2026-12-31)
 
 - [x] Added `backend/app/transport_catalog.py` with canonical transport keys, capabilities and source provenance.
-- [x] Wired the outbox worker to normalize transport values and fail closed on unknown values instead of silently routing them to Jasmin.
+- [x] Wired the outbox worker to normalize transport values, reject unknown values, and reject known lab/reference profiles instead of silently routing them to Jasmin.
 - [x] Android and Jasmin are the only production SMS transports in the catalog.
 - [x] Open5GS/Kamailio material is integrated as an explicit `LTE_5G_LAB` profile and requires `lab_mode=true`; it cannot be selected accidentally in production.
 - [x] Skype/Skype4Py/Sevabot/clone material is integrated as `SKYPE_COMPATIBILITY` reference metadata only and is rejected as an SMS submitter.
