@@ -18,6 +18,7 @@ from .jasmin_client import JasminClient, JasminError
 from .android_gateway import AndroidGatewayError
 from .sms_transport_router import sms_transport_router
 from .sms_utils import normalize_smsc_id
+from .transport_catalog import TransportConfigurationError, TransportKey, normalize_sms_transport
 from .ws_manager import ws_manager
 
 logger = logging.getLogger("gateway.sms_queue")
@@ -341,7 +342,14 @@ async def _finish_sms_failure(
 
 
 async def _submit_claimed_sms(message_id: str, job: dict[str, Any]) -> None:
-    if job.get("sms_transport") == "ANDROID":
+    try:
+        transport = normalize_sms_transport(job.get("sms_transport"))
+    except TransportConfigurationError as exc:
+        await _finish_sms_failure(message_id, job, "FAILED", "SMS_TRANSPORT_NOT_CONFIGURED")
+        logger.error("sms_transport_not_configured message_id=%s error=%s", message_id, str(exc))
+        return
+
+    if transport is TransportKey.ANDROID:
         try:
             submission = await sms_transport_router.submit_android_sms(
                 job,
