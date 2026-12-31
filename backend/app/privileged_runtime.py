@@ -33,7 +33,7 @@ class PrivilegedRuntimeAdapter:
 
     def describe(self) -> dict[str, Any]:
         host_secret = self.secret_file.is_file()
-        socket_present = self.socket_path.exists()
+        socket_present = self.socket_path.is_socket()
         capability_present = bool(self.capability_file and self.capability_file.is_file())
         if not self.enabled:
             state = "disabled"
