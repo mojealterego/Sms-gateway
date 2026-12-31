@@ -25,7 +25,7 @@ def envelope(host, operation, payload, *, nonce="unique-nonce-123456"):
         json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode(),
         hashlib.sha256,
     ).hexdigest()
-    return json.dumps(value, sort_keys=True, separators=(": ", ",")).encode()
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
 def test_signed_probe_is_allowed_and_reports_capabilities():
