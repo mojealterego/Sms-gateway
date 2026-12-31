@@ -309,3 +309,17 @@ Status O-03: **IMPLEMENTED — STATIC/UNIT VERIFIED; RUNTIME E2E BLOCKED BY ENVI
 - [ ] To jest rootless runtime procesu, a nie pełny OCI/Docker Engine: brak pobierania obrazów, warstw filesystemu, cgroups i izolacji kernelowej. Te elementy wymagają uprawnień hosta, których executor nie posiada.
 
 Status O-00R: **IMPLEMENTED — ROOTLESS PROCESS RUNTIME VERIFIED**.
+
+
+## O-00R.1 — OCI/image/isolation extension (2026-12-31)
+
+- [x] Dodano content-addressed OCI blobs i deterministyczne warstwy tar z SHA-256.
+- [x] Dodano manifest OCI image/config/layers oraz integralność blobów.
+- [x] Dodano bezpieczne rozpakowanie warstw z ochroną path traversal.
+- [x] Dodano `omega_docker.py` z lokalnym `build/inspect/run`.
+- [x] Dodano wykrywanie user/mount/PID/network namespaces oraz cgroup v2.
+- [x] Dodano opcjonalne user namespaces i limity cgroup v2; brak uprawnień kończy się kontrolowanym błędem.
+- [x] Test OCI/image/isolation: **5 passed**; test lokalnego build/inspect/run: **1 passed**.
+- [ ] Brak pull/push do zewnętrznego registry, overlayfs snapshotter i pełnej sieci kontenerowej; te elementy wymagają kolejnego etapu oraz uprawnień hosta.
+
+Status O-00R.1: **IMPLEMENTED — OCI LOCAL BUILD/RUN VERIFIED; KERNEL FEATURES FAIL-CLOSED**.
