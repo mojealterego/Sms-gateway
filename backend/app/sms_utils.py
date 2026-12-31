@@ -48,6 +48,8 @@ def normalize_e164_pl(raw_number: str) -> str:
             status_code=422,
             detail=f"Niepoprawny format numeru E.164: {raw_number}",
         )
+    if cleaned.startswith("+49000"):
+        raise HTTPException(status_code=422, detail="Niepoprawny zakres numeracji.")
     if cleaned.startswith(("+4870", "+4880")):
         raise HTTPException(status_code=403, detail="Numer należy do zablokowanego zakresu.")
     return cleaned
@@ -101,7 +103,8 @@ def analyze_sms_encoding(body: str) -> tuple[str, int, int]:
         raise TypeError("SMS body must be a string")
     septets = gsm7_septets(body)
     if septets is not None:
-        parts = 1 if septets <= 160 else (septets + 152) // 153
+        has_extension = any(char in GSM7_EXT for char in body)
+        parts = 1 if septets <= (153 if has_extension else 160) else (septets + 152) // 153
         return "GSM7", parts, 0
     # UTF-16 code units correctly count non-BMP characters as surrogate pairs.
     utf16_units = len(body.encode("utf-16-be")) // 2
