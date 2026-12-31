@@ -106,6 +106,46 @@ _SOURCES = (
 )
 
 
+    SourceIntegration(
+        "SERVER_ULTRA_RUNTIME",
+        "Server-main.zip",
+        SourcePolicy.TOOLING_ONLY,
+        ("oci_runtime", "storage", "scheduler", "control_plane"),
+        False,
+        "Server Ultra is an infrastructure reference; only compatible contracts are integrated.",
+    ),
+    SourceIntegration(
+        "TELEGRAM_ANDROID_CLIENT",
+        "Telegram-master.zip",
+        SourcePolicy.FRONTEND_ONLY,
+        ("android_messaging_client",),
+        False,
+        "Telegram client source is not an SMS carrier or a backend provider.",
+    ),
+    SourceIntegration(
+        "WHATSUP_CLIENT",
+        "whatsup-main.zip",
+        SourcePolicy.FRONTEND_ONLY,
+        ("phone_auth_ui", "realtime_chat", "voice_video"),
+        False,
+        "WhatsUp is a Flutter/Firebase client; Firebase credentials are never imported.",
+    ),
+    SourceIntegration(
+        "AI_NETWORK_SIMULATION",
+        "ai_simulation-main.zip",
+        SourcePolicy.TOOLING_ONLY,
+        ("packet_simulation", "fabric_benchmark"),
+        False,
+        "PackSim-style fabric simulation is test tooling, not production network traffic.",
+    ),
+    SourceIntegration(
+        "WANGLE_NETWORKING",
+        "wangle-main.zip",
+        SourcePolicy.TOOLING_ONLY,
+        ("async_cpp_protocols", "client_server_abstractions"),
+        False,
+        "Wangle is a C++ networking reference; it is not copied into the Python gateway.",
+    ),
 class SourceIntegrationError(ValueError):
     pass
 
