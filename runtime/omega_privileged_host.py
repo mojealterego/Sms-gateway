@@ -212,9 +212,11 @@ def _cli() -> int:
     parser = argparse.ArgumentParser(prog="omega-privileged-host")
     parser.add_argument("--socket", default="/run/omega/sms-gateway.sock")
     parser.add_argument("--secret-file", required=True)
+    parser.add_argument("--capability-secret-file", required=True)
     args = parser.parse_args()
     secret = Path(args.secret_file).read_bytes().strip()
-    server = PrivilegedHostServer(args.socket, PrivilegedHost(secret=secret, socket_path=args.socket))
+    capability_secret = Path(args.capability_secret_file).read_bytes().strip()
+    server = PrivilegedHostServer(args.socket, PrivilegedHost(secret=secret, capability_secret=capability_secret, socket_path=args.socket))
     try:
         server.serve_forever()
     finally:
