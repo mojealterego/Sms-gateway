@@ -42,6 +42,7 @@ from .virtual_phone import (
     generate_reverse_alias,
     issue_outbound_identity,
     normalize_e164,
+    ProxySession,
     resolve_proxy_callback,
     transition_call,
     VirtualPhoneError,
@@ -422,12 +423,14 @@ async def resolve_virtual_callback(session_id: str, payload: dict, tenant: str =
     if not row:
         raise HTTPException(404, "proxy session not found")
     try:
-        session = create_proxy_session(
+        session = ProxySession(
+            session_id=session_id,
             caller_uri=row["caller_uri"],
             callee_e164=row["callee_e164"],
             virtual_proxy_did=row["virtual_proxy_did"],
             owner_id=tenant,
-            ttl_seconds=max(60, int((row["expires_at"] - datetime.now(timezone.utc)).total_seconds())),
+            expires_at=int(row["expires_at"].timestamp()),
+            status=row["status"],
         )
         result = resolve_proxy_callback(session, target_e164=str(payload.get("target_e164", row["callee_e164"])))
         result["session_id"] = session_id
