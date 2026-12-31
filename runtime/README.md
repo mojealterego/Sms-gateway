@@ -40,3 +40,26 @@ Issue a short-lived token on the privileged host:
     python -m runtime.omega_capability_cli --secret-file /etc/omega/sms-gateway.capability.secret --subject executor-1 --resource network --ttl 300 > /tmp/omega-net.cap
 
 Pass the token to `PrivilegedExecutor(capability_token=...)`. Direct netlink access remains blocked for unprivileged processes; the Unix-socket host agent is the only mutation path.
+
+## Własne odpowiedniki usług
+
+- `omega_postgres.py` — trwała baza transakcyjna SQLite-WAL z migracjami, `BEGIN IMMEDIATE`, foreign keys, busy timeout, claim/lease/fencing, outbox i backupem. To kompatybilny kontrakt lokalny, nie implementacja protokołu PostgreSQL wire.
+- `omega_rabbitmq.py` — trwały broker z exchange/queue/binding, routing direct/#, persistent messages, visibility timeout, ACK/NACK, requeue i DLQ.
+- `omega_compose.py` — rootless Compose z dependency graph, healthcheckami, virtual network, lokalnym OCI build/run oraz rolami `x-omega-role: postgres` i `x-omega-role: rabbitmq`.
+- `omega-compose.json` — kompletny lokalny stos SMS: database, broker i worker.
+
+Uruchomienie własnego stosu:
+
+```bash
+python -m runtime.omega_compose -f runtime/omega-compose.json --root .omega-engine up
+python -m runtime.omega_compose -f runtime/omega-compose.json --root .omega-engine ps
+python -m runtime.omega_compose -f runtime/omega-compose.json --root .omega-engine down
+```
+
+Testy:
+
+```bash
+PYTHONPATH=. pytest -q runtime/tests
+```
+
+To jest samodzielny, rootless stos lokalny. Nie podszywa się pod PostgreSQL/RabbitMQ w sensie protokołu sieciowego; adaptery aplikacyjne muszą korzystać z kontraktów Omega albo z prawdziwych usług.
