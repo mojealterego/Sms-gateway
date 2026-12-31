@@ -1,0 +1,149 @@
+"""Compose-like orchestrator for the rootless Omega Engine."""
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import time
+from pathlib import Path
+from typing import Any
+
+from omega_engine import EngineError, RootlessEngine
+
+
+class ComposeError(RuntimeError):
+    pass
+
+
+def load_config(path: str | Path) -> dict[str, Any]:
+    source = Path(path)
+    raw = source.read_text(encoding="utf-8")
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        try:
+            import yaml  # type: ignore
+        except ImportError as exc:
+            raise ComposeError(
+                "YAML requires PyYAML; use JSON-compatible YAML or install PyYAML"
+            ) from exc
+        value = yaml.safe_load(raw)
+    if not isinstance(value, dict) or not isinstance(value.get("services"), dict):
+        raise ComposeError("compose file must contain a services mapping")
+    return value
+
+
+def _argv(value: Any) -> list[str]:
+    if isinstance(value, list) and all(isinstance(item, (str, int, float)) for item in value):
+        return [str(item) for item in value]
+    if isinstance(value, str) and value.strip():
+        return shlex.split(value)
+    raise ComposeError("service command must be a non-empty argv list or string")
+
+
+def _dependencies(spec: dict[str, Any]) -> list[str]:
+    value = spec.get("depends_on", [])
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return value
+    if isinstance(value, dict) and all(isinstance(item, str) for item in value):
+        return list(value)
+    raise ComposeError("depends_on must be a list or mapping")
+
+
+class ComposeProject:
+    def __init__(self, config: dict[str, Any], *, root: str | Path = ".omega-engine") -> None:
+        self.config = config
+        self.services = config["services"]
+        self.engine = RootlessEngine(root)
+        self._validate()
+
+    def _validate(self) -> None:
+        for name, spec in self.services.items():
+            if not isinstance(name, str) or not isinstance(spec, dict):
+                raise ComposeError("service names and definitions must be mappings")
+            if "command" not in spec:
+                raise ComposeError(f"service {name} has no command")
+            for dependency in _dependencies(spec):
+                if dependency not in self.services:
+                    raise ComposeError(f"service {name} depends on unknown service {dependency}")
+        self._order()
+
+    def _order(self) -> list[str]:
+        pending = set(self.services)
+        result: list[str] = []
+        while pending:
+            ready = sorted(
+                name for name in pending
+                if all(dep in result for dep in _dependencies(self.services[name]))
+            )
+            if not ready:
+                raise ComposeError("dependency cycle detected")
+            result.extend(ready)
+            pending.difference_update(ready)
+        return result
+
+    def up(self, *, health_timeout: float = 10.0) -> list[str]:
+        started: list[str] = []
+        try:
+            for name in self._order():
+                spec = self.services[name]
+                record = self.engine.start(
+                    name,
+                    _argv(spec["command"]),
+                    environment={
+                        str(key): str(value)
+                        for key, value in (spec.get("environment") or {}).items()
+                    },
+                    working_dir=spec.get("working_dir"),
+                )
+                started.append(name)
+                health = spec.get("healthcheck")
+                if health:
+                    command = _argv(health["test"] if isinstance(health, dict) else health)
+                    deadline = time.monotonic() + health_timeout
+                    while time.monotonic() < deadline:
+                        if self.engine.healthcheck(
+                            command,
+                            environment=spec.get("environment") or {},
+                            working_dir=spec.get("working_dir"),
+                        ):
+                            break
+                        time.sleep(0.1)
+                    else:
+                        raise ComposeError(f"healthcheck failed: {name}")
+                _ = record
+        except (EngineError, OSError) as exc:
+            for name in reversed(started):
+                self.engine.stop(name)
+            raise ComposeError(str(exc)) from exc
+        return started
+
+    def down(self) -> None:
+        for name in reversed(self._order()):
+            self.engine.stop(name)
+
+    def ps(self) -> list[dict[str, object]]:
+        return self.engine.status()
+
+
+def _cli() -> int:
+    parser = argparse.ArgumentParser(prog="omega-compose")
+    parser.add_argument("-f", "--file", default="runtime/omega-compose.json")
+    parser.add_argument("--root", default=".omega-engine")
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("up")
+    sub.add_parser("down")
+    sub.add_parser("ps")
+    args = parser.parse_args()
+    project = ComposeProject(load_config(args.file), root=args.root)
+    if args.action == "up":
+        print("\n".join(project.up()))
+    elif args.action == "down":
+        project.down()
+    else:
+        print(json.dumps(project.ps(), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())
