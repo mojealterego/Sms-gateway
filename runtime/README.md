@@ -31,3 +31,12 @@ Installation must be performed on the target Linux host as root:
     sudo bash runtime/install_privileged_host.sh /opt/sms-gateway
 
 The current hosted executor cannot install or start this unit because it has no capability bounding set and `no-new-privs=1`.
+## OMEGA_CAP_NET_ADMIN
+
+`OMEGA_CAP_NET_ADMIN` is a userspace signed capability, not a Linux kernel capability bit. It authorizes only the host-agent network operations `plan/apply/remove` for resource `network`.
+
+Issue a short-lived token on the privileged host:
+
+    python -m runtime.omega_capability_cli --secret-file /etc/omega/sms-gateway.capability.secret --subject executor-1 --resource network --ttl 300 > /tmp/omega-net.cap
+
+Pass the token to `PrivilegedExecutor(capability_token=...)`. Direct netlink access remains blocked for unprivileged processes; the Unix-socket host agent is the only mutation path.
