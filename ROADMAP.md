@@ -254,8 +254,8 @@ Status: projekt sandboxa przeanalizowany; nie wdrożono jeszcze plików `sandbox
 - [x] Materiał 4.2–4.3 oraz wariant PRIVATE odebrany i przeanalizowany.
 - [x] Potwierdzono niezgodność Android webhook path/auth z istniejącym backendem.
 - [x] Potwierdzono konflikt przykładowych endpointów/API keys z aktualnym API.
-- [ ] `sandbox/` i custom emulatory — niezaimplementowane.
-- [ ] Nakładka Compose sandbox — niezaimplementowana.
+- [x] `sandbox/` — zbudowano deterministyczny emulator Android/LTE z podpisanymi webhookami, Multi-SIM i fault injection.
+- [ ] Nakładka Compose sandbox — nadal niezaimplementowana; wymaga Docker Engine/Compose runtime.
 - [ ] PRIVATE profile zgodny z istniejącym stackiem — niezaimplementowany.
 - [ ] Testy kontraktowe i izolacja egress — nieuruchomione.
 - [ ] Koszty/licencje/warunki WhatsApp i operatorów — niezweryfikowane.
