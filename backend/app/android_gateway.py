@@ -95,7 +95,7 @@ def validate_android_gateway_base_url(
         if address is None:
             raise ValueError("LOCAL Android gateway URLs must use a literal LAN IP address")
         if address.is_unspecified or address.is_multicast or address.is_link_local or address.is_global:
-            raise ValueError("LOCAL Android gateway IP must be a private or loopback address")
+            raise ValueError("LOCAL Android gateway IP must be private, loopback or VPN address")
         development_loopback = (
             address.is_loopback
             and settings.app_env != "production"
