@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     android_gateway_webhook_max_age_seconds: int = Field(default=300, ge=30, le=900)
     android_gateway_health_interval_seconds: int = Field(default=45, ge=10, le=600)
     android_gateway_http_timeout_seconds: float = Field(default=8.0, gt=0, le=30)
-
+\n    # Optional signed privileged host adapter. Disabled by default; the backend remains unprivileged.\n    omega_runtime_enabled: bool = False\n    omega_privileged_socket: str = "/run/omega/sms-gateway.sock"\n    omega_host_secret_file: str = "/etc/omega/sms-gateway.host.secret"\n    omega_capability_token_file: str = ""\n    omega_runtime_timeout_seconds: float = Field(default=5.0, gt=0, le=30)\n
     # SMS controls and DLR policy.
     allowed_country_prefixes: str = "+48"
     blocked_prefixes: str = "+4870,+4880"
