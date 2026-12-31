@@ -11,10 +11,14 @@ from typing import Any
 try:
     from .omega_engine import EngineError, RootlessEngine
     from .omega_docker import DockerEquivalent, OciError
+    from .omega_postgres import OmegaPostgres
+    from .omega_rabbitmq import OmegaRabbitMQ
     from .omega_network import VirtualNetworkManager
 except ImportError:  # direct script execution
     from omega_engine import EngineError, RootlessEngine
     from omega_docker import DockerEquivalent, OciError
+    from omega_postgres import OmegaPostgres
+    from omega_rabbitmq import OmegaRabbitMQ
     from omega_network import VirtualNetworkManager
 
 
@@ -64,6 +68,7 @@ class ComposeProject:
         self.engine = RootlessEngine(root)
         self.docker = DockerEquivalent(root)
         self.images: dict[str, str] = {}
+        self.internal: dict[str, Any] = {}
         self.network_manager = VirtualNetworkManager(Path(root) / "networks")
         network = config.get("omega_network")
         self.network_name = None
@@ -83,7 +88,10 @@ class ComposeProject:
         for name, spec in self.services.items():
             if not isinstance(name, str) or not isinstance(spec, dict):
                 raise ComposeError("service names and definitions must be mappings")
-            if "command" not in spec and "build" not in spec and "image" not in spec:
+            role = spec.get("x-omega-role")
+            if role not in {None, "postgres", "rabbitmq"}:
+                raise ComposeError(f"service {name} has unsupported x-omega-role")
+            if role is None and "command" not in spec and "build" not in spec and "image" not in spec:
                 raise ComposeError(f"service {name} requires command, build or image")
             if "build" in spec and not isinstance(spec["build"], (str, dict)):
                 raise ComposeError(f"service {name} build must be a path or mapping")
@@ -122,6 +130,15 @@ class ComposeProject:
                         aliases=tuple(spec.get("aliases", [])),
                     )
                     environment.update(self.network_manager.environment(self.network_name, name))
+                role = spec.get("x-omega-role")
+                if role == "postgres":
+                    self.internal[name] = OmegaPostgres(Path(self.engine.root) / "postgres" / f"{name}.db")
+                    started.append(name)
+                    continue
+                if role == "rabbitmq":
+                    self.internal[name] = OmegaRabbitMQ(Path(self.engine.root) / "rabbitmq" / f"{name}.db")
+                    started.append(name)
+                    continue
                 command = _argv(spec["command"]) if "command" in spec else None
                 image = spec.get("image")
                 if "build" in spec:
@@ -181,10 +198,18 @@ class ComposeProject:
 
     def down(self) -> None:
         for name in reversed(self._order()):
+            if name in self.internal:
+                self.internal[name].close()
+                continue
             self.engine.stop(name)
+        self.internal.clear()
 
     def ps(self) -> list[dict[str, object]]:
-        return self.engine.status()
+        rows = self.engine.status()
+        for name, service in sorted(self.internal.items()):
+            health = service.health()
+            rows.append({"name": name, "running": health["status"] == "ok", "omega_role": self.services[name]["x-omega-role"], "health": health})
+        return rows
 
 
 def _cli() -> int:
