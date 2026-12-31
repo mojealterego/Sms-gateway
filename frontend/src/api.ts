@@ -671,6 +671,13 @@ export class ApiClient {
     });
   }
 
+  resolveReverseEmailAlias(reverseAlias: string): Promise<{ reverse_alias: string; owner_alias: string; contact_email: string; active: boolean }> {
+    return this.request<{ reverse_alias: string; owner_alias: string; contact_email: string; active: boolean }>("/v1/virtual-phone/email/resolve-reverse-alias", {
+      method: "POST",
+      body: this.jsonBody({ reverse_alias: reverseAlias }),
+    });
+  }
+
   createVirtualCall(caller: string, calleeAlias: string): Promise<{ call_id: string; state: VirtualCallState }> {
     return this.request<{ call_id: string; state: VirtualCallState }>("/v1/virtual-phone/calls", {
       method: "POST",
