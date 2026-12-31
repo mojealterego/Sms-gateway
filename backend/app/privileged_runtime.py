@@ -10,6 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from .config import settings
+
 try:
     from runtime.omega_executor import PrivilegedExecutor, PrivilegedExecutorError
 except ImportError:  # Docker backend może nie mieć pakietu host-runtime.
@@ -81,4 +83,4 @@ class PrivilegedRuntimeAdapter:
         return self._executor().remove_network(**payload)
 
 
-privileged_runtime = PrivilegedRuntimeAdapter(__import__("app.config", fromlist=["settings"]).settings)
+privileged_runtime = PrivilegedRuntimeAdapter(settings)
