@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+import random
 import secrets
 import time
 import uuid
@@ -113,7 +114,7 @@ def generate_candidate_batch(prefix: str = "+48", count: int = 8, *, seed: int |
         raise VirtualPhoneError("prefix must be a country calling code")
     if count < 1 or count > 100:
         raise VirtualPhoneError("count must be between 1 and 100")
-    generator = secrets.SystemRandom(seed)
+    generator = random.Random(seed) if seed is not None else secrets.SystemRandom()
     candidates: list[VirtualNumberCandidate] = []
     for _ in range(count):
         suffix = "".join(str(generator.randrange(10)) for _ in range(9))
