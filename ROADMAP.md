@@ -350,3 +350,16 @@ Status O-00R.2: **IMPLEMENTED — LOCAL REGISTRY/SNAPSHOT/NETWORK VERIFIED; EXTE
 - [ ] Fizyczne utworzenie bridge/veth/netns pozostaje zależne od root + CAP_NET_ADMIN; host nadal nie udostępnia tej bramki.
 
 Status O-00R.3: **IMPLEMENTED — HTTP REGISTRY/KERNEL PLAN/SOURCE INTEGRATION VERIFIED; PRIVILEGED APPLY GATED**.
+
+
+## O-00R.4 — własny uprzywilejowany host i executor (2026-12-31)
+
+- [x] Dodano `omega_privileged_host.py`: agent Unix-socket, podpis HMAC, timestamp/replay protection i allowlista operacji.
+- [x] Dodano `omega_executor.py`: nieuprzywilejowany klient bez shell access i bez arbitralnych komend.
+- [x] Dozwolone operacje: probe, plan/apply/remove bridge-veth-netns oraz create/attach cgroup.
+- [x] Dodano systemd bootstrap z `CAP_NET_ADMIN` i `CAP_SYS_ADMIN`, prywatnym socketem i ograniczonymi rodzinami adresów.
+- [x] Test polityki hosta: **5 passed**.
+- [x] Składnia bootstrapu: **PASS**.
+- [ ] Agent nie został uruchomiony na bieżącym executorze, ponieważ host ma uid 1000, pusty bounding set, `no-new-privs=1` i brak `CAP_NET_ADMIN`.
+
+Status O-00R.4: **IMPLEMENTED — PRIVILEGED HOST/EXECUTOR READY FOR DEPLOYMENT ON CAPABLE HOST; CURRENT HOST BLOCKED**.
