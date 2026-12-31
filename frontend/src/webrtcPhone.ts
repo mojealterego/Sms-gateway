@@ -634,6 +634,10 @@ export class WebRtcPhone {
   }
 
   private emitState(state: PhoneState, info?: string): void {
-    this.callbacks.onStateChange(state, info);
+    if (info === undefined) {
+      this.callbacks.onStateChange(state);
+    } else {
+      this.callbacks.onStateChange(state, info);
+    }
   }
 }
