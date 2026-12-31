@@ -16,7 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from .omega_isolation import CgroupV2Controller, IsolationError, isolated_argv
+try:
+    from .omega_isolation import CgroupV2Controller, IsolationError, isolated_argv
+except ImportError:  # direct script execution
+    from omega_isolation import CgroupV2Controller, IsolationError, isolated_argv
 
 
 class EngineError(RuntimeError):
