@@ -396,3 +396,13 @@ Status O-00R.5: **IMPLEMENTED — OMEGA_CAP_NET_ADMIN VERIFIED AS SIGNED USERSpa
 - [x] Dodano in-process odpowiednik PostgreSQL claim/lease oraz RabbitMQ publish/consume/ack/nack/requeue/DLQ.
 - [x] Dodano rootless runner sprawdzający składnię, Compose source, emulowane transporty i współbieżny duplicate-delivery.
 - [ ] Pełna bramka `pytest -m postgres_e2e` i build obrazu nadal wymagają uruchomienia przypiętego środowiska; rootless PASS nie zastępuje testu fizycznego.
+
+
+### O-00R.8 — Omega własny stos Docker/PostgreSQL/RabbitMQ/Compose
+
+- [x] Rozszerzono lokalny OCI/engine o build obrazów i uruchamianie build services z Compose.
+- [x] Zbudowano trwały `OmegaPostgres`: WAL, transakcje, migracje, claim/lease/fencing, outbox, backup i health.
+- [x] Zbudowano `OmegaRabbitMQ`: exchange, queue, binding, routing, persistent delivery, ACK/NACK, requeue, visibility timeout i DLQ.
+- [x] Zintegrowano role `postgres` i `rabbitmq` z rootless Compose oraz przykładowy kompletny stack.
+- [x] Dodano testy usług, brokera, claim fencing, DLQ, OCI build i Compose dependency graph.
+- [ ] Protokół PostgreSQL wire i AMQP wire nie są jeszcze implementowane; obecne odpowiedniki są lokalnymi kontraktami bibliotecznymi, bez udawania kompatybilności sieciowej.
