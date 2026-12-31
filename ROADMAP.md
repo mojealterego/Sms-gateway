@@ -298,3 +298,14 @@ Dowód runa: https://github.com/mojealterego/Sms-gateway/actions/runs/5290721934
 - [ ] Runtime PostgreSQL/RabbitMQ E2E remains blocked by the executor lacking Docker Engine/CLI, PostgreSQL, RabbitMQ, asyncpg and aio-pika; the existing O-00 workflow is the deferred runtime proof.
 
 Status O-03: **IMPLEMENTED — STATIC/UNIT VERIFIED; RUNTIME E2E BLOCKED BY ENVIRONMENT**.
+
+
+## O-00R — własny rootless runtime (2026-12-31)
+
+- [x] Dodano `runtime/omega_engine.py`: uruchamianie usług argv-only bez shella, katalogi robocze, logi, status, healthcheck, SIGTERM/SIGKILL i reaping procesów.
+- [x] Dodano `runtime/omega_compose.py`: kolejność `depends_on`, wykrywanie cykli, automatyczne `down` po błędzie, healthchecki i CLI `up/down/ps`.
+- [x] Dodano przykładowy manifest `runtime/omega-compose.json`.
+- [x] Dodano testy lifecycle silnika i orkiestratora: **4 passed**.
+- [ ] To jest rootless runtime procesu, a nie pełny OCI/Docker Engine: brak pobierania obrazów, warstw filesystemu, cgroups i izolacji kernelowej. Te elementy wymagają uprawnień hosta, których executor nie posiada.
+
+Status O-00R: **IMPLEMENTED — ROOTLESS PROCESS RUNTIME VERIFIED**.
