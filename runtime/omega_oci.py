@@ -80,6 +80,7 @@ class OciImageStore:
                     else:
                         archive.addfile(info)
             temp.flush()
+            temp.seek(0)
             descriptor = self.put_blob(temp.read())
         return Descriptor(
             mediaType=OCI_LAYER_TAR,
@@ -98,6 +99,7 @@ class OciImageStore:
     ) -> ImageReference:
         if not name or "/" in name or name in {".", ".."}:
             raise OciError("invalid image name")
+        layers = tuple(layers)
         config = {
             "architecture": os.uname().machine,
             "os": "linux",
