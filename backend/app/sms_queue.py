@@ -349,6 +349,15 @@ async def _submit_claimed_sms(message_id: str, job: dict[str, Any]) -> None:
         logger.error("sms_transport_not_configured message_id=%s error=%s", message_id, str(exc))
         return
 
+    if transport not in {TransportKey.ANDROID, TransportKey.JASMIN}:
+        await _finish_sms_failure(message_id, job, "FAILED", "SMS_TRANSPORT_NOT_RUNTIME")
+        logger.error(
+            "sms_transport_not_runtime message_id=%s transport=%s",
+            message_id,
+            transport.value,
+        )
+        return
+
     if transport is TransportKey.ANDROID:
         try:
             submission = await sms_transport_router.submit_android_sms(
