@@ -157,4 +157,7 @@ class OciImageStore:
                 target = (root / member.name).resolve()
                 if target != root and root not in target.parents:
                     raise OciError("layer contains path traversal")
-            archive.extractall(root)
+            try:
+                archive.extractall(root, filter="data")
+            except TypeError:  # Python < 3.12
+                archive.extractall(root)
