@@ -17,6 +17,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import reveal_secret,settings
+from .communication_catalog import IntegrationMode, get_profile, list_profiles, validate_profile_request
+from .security_intelligence import classify_signals, list_threat_classes
 from .android_gateway import ANDROID_WEBHOOK_EVENTS
 from .android_webhook_payload import normalize_android_failure_reason
 from .android_webhook_receiver import AndroidWebhookError,android_webhook_receiver
@@ -226,6 +228,59 @@ async def health():
         "sms_mode": settings.jasmin_mode,
         "voice_mode": settings.freeswitch_mode,
     }
+
+@app.get("/v1/communication/profiles")
+async def communication_profiles(
+    mode: str | None = Query(default=None),
+    family: str | None = Query(default=None),
+    tenant: str = Depends(require_api_key),
+):
+    del tenant
+    selected_mode = None
+    if mode:
+        try:
+            selected_mode = IntegrationMode(mode)
+        except ValueError as exc:
+            raise HTTPException(422, "mode must be active, simulator or catalog-only") from exc
+    return {"profiles": list_profiles(mode=selected_mode, family=family)}
+
+
+@app.get("/v1/communication/profiles/{profile_key}")
+async def communication_profile(profile_key: str, tenant: str = Depends(require_api_key)):
+    del tenant
+    try:
+        return get_profile(profile_key)
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown communication profile") from exc
+
+
+@app.post("/v1/communication/validate")
+async def validate_communication_profile(payload: dict, tenant: str = Depends(require_api_key)):
+    del tenant
+    key = str(payload.get("profile", ""))
+    payload_kind = str(payload.get("payload_kind", ""))
+    try:
+        return validate_profile_request(key, payload_kind=payload_kind)
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown communication profile") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/v1/security/threat-classes")
+async def communication_threat_classes(tenant: str = Depends(require_api_key)):
+    del tenant
+    return {"threat_classes": list_threat_classes(), "defensive_only": True}
+
+
+@app.post("/v1/security/classify-signals")
+async def classify_communication_signals(payload: dict, tenant: str = Depends(require_api_key)):
+    del tenant
+    signals = payload.get("signals", [])
+    if not isinstance(signals, list) or len(signals) > 100:
+        raise HTTPException(422, "signals must be a list with at most 100 entries")
+    return {"matches": classify_signals(signals), "defensive_only": True}
+
 
 @app.get("/health/ready")
 async def health_ready(db:AsyncSession=Depends(get_db)):
