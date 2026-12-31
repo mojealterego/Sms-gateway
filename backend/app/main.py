@@ -33,6 +33,7 @@ from .jasmin_client import JasminClient,JasminError
 from .jasmin_dlr import JasminDlrError,parse_native_dlr
 from .jasmin_mo import JasminMoError,parse_native_mo
 from .logging_security import QuerySecretRedactionFilter
+from .privileged_runtime import privileged_runtime
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
 from .schemas import (ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewayDeviceStatusRequest,GatewaySimOut,GatewaySimPricingRequest,GatewaySimStatusRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
@@ -227,6 +228,8 @@ async def health():
         "status": "ok",
         "sms_mode": settings.jasmin_mode,
         "voice_mode": settings.freeswitch_mode,
+        "communication_profiles": 17,
+        "omega_privileged_runtime": privileged_runtime.describe(),
     }
 
 @app.get("/v1/communication/profiles")
@@ -280,6 +283,13 @@ async def classify_communication_signals(payload: dict, tenant: str = Depends(re
     if not isinstance(signals, list) or len(signals) > 100:
         raise HTTPException(422, "signals must be a list with at most 100 entries")
     return {"matches": classify_signals(signals), "defensive_only": True}
+
+
+@app.get("/v1/runtime/privileged")
+async def privileged_runtime_status(tenant: str = Depends(require_api_key)):
+    del tenant
+    # The socket client is blocking by design; keep it outside the event loop.
+    return await asyncio.to_thread(privileged_runtime.probe)
 
 
 @app.get("/health/ready")
