@@ -1,0 +1,30 @@
+{
+  "name": "sms-gateway-rootless",
+  "services": {
+    "postgres": {
+      "command": [
+        "python",
+        "-m",
+        "http.server",
+        "15432"
+      ],
+      "environment": {
+        "SMS_RUNTIME_ROLE": "postgres-emulator"
+      }
+    },
+    "rabbitmq": {
+      "depends_on": [
+        "postgres"
+      ],
+      "command": [
+        "python",
+        "-m",
+        "http.server",
+        "15672"
+      ],
+      "environment": {
+        "SMS_RUNTIME_ROLE": "rabbitmq-emulator"
+      }
+    }
+  }
+}
