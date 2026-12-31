@@ -94,15 +94,17 @@ function readPendingSmsSubmission(): PendingSmsSubmission | null {
       return null;
     }
 
+    const typedMetadata = metadata as SmsSubmissionMetadata;
+
     return {
       idempotencyKey: value.idempotencyKey,
       fingerprint: value.fingerprint,
       metadata: {
-        to: metadata.to,
-        purpose: metadata.purpose,
-        poolStrategy: metadata.poolStrategy,
-        pinnedNumberId: metadata.pinnedNumberId,
-        stripDiacritics: metadata.stripDiacritics,
+        to: typedMetadata.to,
+        purpose: typedMetadata.purpose,
+        poolStrategy: typedMetadata.poolStrategy,
+        pinnedNumberId: typedMetadata.pinnedNumberId,
+        stripDiacritics: typedMetadata.stripDiacritics,
       },
       payload: null,
     };
