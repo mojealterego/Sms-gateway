@@ -402,3 +402,20 @@ Zakres:
 - test_postgres_rabbitmq_dead_letter_and_preclaim_retry: błędna koperta odrzucona bez requeue trafia do trwałej kolejki sms.outbound.dlq; przejściowy błąd przed zatwierdzeniem claimu PostgreSQL skutkuje nack/requeue, a następna dostawa wykonuje pojedynczy claim i pojedynczą wysyłkę.
 
 Testy tworzą rekordy z losowymi UUID. Nie traktuj wyniku z pominiętymi testami (skip), zerową liczbą zebranych testów ani samej kontroli statycznej jako zaliczenia O-00.
+
+
+## Integracja z katalogiem komunikacji
+
+Backend udostępnia:
+
+- `GET /v1/communication/profiles` — stabilny rejestr standardów z dokumentu komunikacyjnego;
+- `GET /v1/communication/profiles/{profile_key}` — szczegóły profilu;
+- `POST /v1/communication/validate` — walidację jawnej intencji transportowej;
+- `GET /v1/security/threat-classes` i `POST /v1/security/classify-signals` — defensywną klasyfikację zagrożeń;
+- `GET /v1/runtime/privileged` — status opcjonalnego, podpisanego brokera hosta.
+
+Profile `active` są rzeczywiście obsługiwane przez backend (SMS/SMPP, Android SIM,
+webhooki i komunikacja usługowa). Profile sprzętowe bez drivera są oznaczone
+`catalog-only`; aplikacja nie raportuje ich jako działających. Opisy
+stalkerware, przechwytywania, exploitów i ataków SS7 zostały użyte wyłącznie do
+reguł ochronnych — nie są funkcjami ofensywnymi systemu.
