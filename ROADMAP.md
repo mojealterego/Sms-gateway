@@ -376,3 +376,14 @@ Status O-00R.4: **IMPLEMENTED — PRIVILEGED HOST/EXECUTOR READY FOR DEPLOYMENT 
 - [ ] To jest odpowiednik autoryzacji userspace/brokera, nie nowy bit kernela. Nadanie praw netlink nadal wykonuje host z realnym `CAP_NET_ADMIN`.
 
 Status O-00R.5: **IMPLEMENTED — OMEGA_CAP_NET_ADMIN VERIFIED AS SIGNED USERSpace BROKER CAPABILITY**.
+
+
+### O-00R.6 — Integracja katalogu komunikacji z PDF
+
+- [x] Dodano stabilny rejestr 17 rodzin/profili komunikacyjnych: SMS/SMPP, Android SIM, SIP/WebRTC, webhooki, komunikacja agentowa, RSS, WPAN, WLAN, IoT/LPWAN, mesh, optyczna/IrDA, magistrale przewodowe, satelitarna i SDR.
+- [x] Każdy profil ma tryb `active`, `simulator` albo `catalog-only`; aplikacja nie udaje dostępności sprzętu bez drivera.
+- [x] Dodano endpointy katalogu i walidacji jawnej intencji transportowej, chronione kluczem API.
+- [x] Dodano defensywną klasyfikację stalkerware, SIM-swap, replay callbacków, nadużyć SS7/Diameter i nieautoryzowanego SDR.
+- [x] Zintegrowano opcjonalny nieuprzywilejowany adapter do podpisanego hosta Omega; operacje bridge/veth/netns/cgroup pozostają za Unix socketem i krótkotrwałym tokenem.
+- [x] Dodano testy katalogu i klasyfikatora.
+- [ ] Fizyczne drivery radiowe/optyczne/satelitarne wymagają konkretnego sprzętu, licencji, sterowników i testu HIL; do tego czasu pozostają jawnie `catalog-only`.
