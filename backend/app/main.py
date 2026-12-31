@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import reveal_secret,settings
 from .communication_catalog import PROFILES, IntegrationMode, get_profile, list_profiles, validate_profile_request
+from .communication_emulators import local_communication_emulator
 from .security_intelligence import classify_signals, list_threat_classes
 from .android_gateway import ANDROID_WEBHOOK_EVENTS
 from .android_webhook_payload import normalize_android_failure_reason
@@ -229,6 +230,7 @@ async def health():
         "sms_mode": settings.jasmin_mode,
         "voice_mode": settings.freeswitch_mode,
         "communication_profiles": len(PROFILES),
+        "communication_simulator_profiles": len(local_communication_emulator.profiles()),
         "omega_privileged_runtime": privileged_runtime.describe(),
     }
 
@@ -283,6 +285,23 @@ async def classify_communication_signals(payload: dict, tenant: str = Depends(re
     if not isinstance(signals, list) or len(signals) > 100:
         raise HTTPException(422, "signals must be a list with at most 100 entries")
     return {"matches": classify_signals(signals), "defensive_only": True}
+
+
+@app.post("/v1/communication/emulate")
+async def emulate_communication(payload: dict, tenant: str = Depends(require_api_key)):
+    del tenant
+    try:
+        return local_communication_emulator.emit(
+            profile=str(payload.get("profile", "")),
+            payload_kind=str(payload.get("payload_kind", "metadata")),
+            payload=payload.get("payload", {}),
+            sender=str(payload.get("sender", "virtual-sender")),
+            recipient=str(payload.get("recipient", "virtual-recipient")),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown communication profile") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get("/v1/runtime/privileged")
