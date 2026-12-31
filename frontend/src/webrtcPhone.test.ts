@@ -240,8 +240,8 @@ function createCallbacks(): PhoneCallbacks & {
   onIncomingCall: ReturnType<typeof vi.fn>;
 } {
   return {
-    onStateChange: vi.fn(),
-    onIncomingCall: vi.fn(),
+    onStateChange: vi.fn<PhoneCallbacks["onStateChange"]>(),
+    onIncomingCall: vi.fn<PhoneCallbacks["onIncomingCall"]>(),
   };
 }
 
@@ -308,15 +308,15 @@ describe("WebRtcPhone", () => {
       ?.peerConnectionConfiguration?.iceServers;
     expect(iceServers).toHaveLength(2);
     expect(iceServers?.[0]).toMatchObject({
-      username: "agent1001",
       credential: "turn-password",
       credentialType: "password",
     });
+    expect(iceServers?.[0].username).toMatch(/^\d+:agent1001$/);
     expect(iceServers?.[1]).toMatchObject({
-      username: "agent1001",
       credential: "turn-password",
       credentialType: "password",
     });
+    expect(iceServers?.[1].username).toMatch(/^\d+:agent1001$/);
 
     await phone.disconnect();
   });
