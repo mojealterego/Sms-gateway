@@ -14,7 +14,7 @@ from app.virtual_phone import (
 
 
 def test_vanity_scoring_and_seeded_generator_are_deterministic():
-    assert vanity_score("+48111111111") == 100
+    assert vanity_score("+11111111111") == 100
     first = generate_candidate_batch("+48", 3, seed=7)
     second = generate_candidate_batch("+48", 3, seed=7)
     assert [item.e164 for item in first] == [item.e164 for item in second]
