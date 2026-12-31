@@ -23,6 +23,7 @@ class PrivilegedExecutor:
         socket_path: str | Path = "/run/omega/sms-gateway.sock",
         secret: bytes,
         timeout: float = 10.0,
+        capability_token: str | None = None,
         clock: callable = time.time,
     ) -> None:
         if len(secret) < 32:
@@ -30,6 +31,7 @@ class PrivilegedExecutor:
         self.socket_path = str(socket_path)
         self.secret = secret
         self.timeout = timeout
+        self.capability_token = capability_token
         self.clock = clock
 
     def request(self, operation: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -74,23 +76,30 @@ class PrivilegedExecutor:
         return self.request("plan_network", payload)
 
     def apply_network(self, **payload: str) -> dict[str, Any]:
-        return self.request("apply_network", payload)
+        return self.request("apply_network", self._with_capability(payload))
 
     def remove_network(self, **payload: str) -> dict[str, Any]:
-        return self.request("remove_network", payload)
+        return self.request("remove_network", self._with_capability(payload))
+
+    def _with_capability(self, payload: dict[str, str]) -> dict[str, str]:
+        if not self.capability_token:
+            raise PrivilegedExecutorError("OMEGA_CAP_NET_ADMIN token is required")
+        return {**payload, "capability": self.capability_token}
 
 
 def _cli() -> int:
     parser = argparse.ArgumentParser(prog="omega-executor")
     parser.add_argument("--socket", default="/run/omega/sms-gateway.sock")
     parser.add_argument("--secret-file", required=True)
+    parser.add_argument("--capability-file")
     sub = parser.add_subparsers(dest="operation", required=True)
     sub.add_parser("probe")
     plan = sub.add_parser("plan-network")
     for item in ("bridge", "namespace", "host-veth", "peer-veth", "address"):
         plan.add_argument(f"--{item}", required=True)
     args = parser.parse_args()
-    client = PrivilegedExecutor(socket_path=args.socket, secret=Path(args.secret_file).read_bytes().strip())
+    capability = Path(args.capability_file).read_text(encoding="utf-8").strip() if args.capability_file else None
+    client = PrivilegedExecutor(socket_path=args.socket, secret=Path(args.secret_file).read_bytes().strip(), capability_token=capability)
     if args.operation == "probe":
         result = client.probe()
     else:
