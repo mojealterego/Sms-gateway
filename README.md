@@ -419,3 +419,32 @@ webhooki i komunikacja usługowa). Profile sprzętowe bez drivera są oznaczone
 `catalog-only`; aplikacja nie raportuje ich jako działających. Opisy
 stalkerware, przechwytywania, exploitów i ataków SS7 zostały użyte wyłącznie do
 reguł ochronnych — nie są funkcjami ofensywnymi systemu.
+
+
+### Rootless odpowiedniki driverów i infrastruktury
+
+Dla profili bez fizycznego sprzętu działa userspace'owy emulator
+`backend/app/communication_emulators.py`. Obsługuje profile Bluetooth, NFC,
+UWB, Wi‑Fi, IoT, mesh, optyczne, przewodowe, satelitarne, SDR, RSS i legacy
+IrDA przez podpisane koperty zdarzeń, deterministyczne identyfikatory i audyt.
+Nie otwiera radia, mikrofonu, kamery, modemu ani sieci operatora.
+
+- `POST /v1/communication/emulate` — jawna emisja zdarzenia w trybie simulator;
+- `backend/app/local_infra.py` — in-process odpowiednik atomowego claimu PostgreSQL oraz ack/nack/requeue/DLQ RabbitMQ;
+- `scripts/run_rootless_verification.py` — rootless test kontraktów bez Docker Engine.
+
+Uruchomienie bez Dockera:
+
+```bash
+python3 scripts/run_rootless_verification.py
+```
+
+Pełny pytest pozostaje osobną bramką:
+
+```bash
+python3 scripts/run_rootless_verification.py --full
+```
+
+Tryb `--full` wymaga przypiętych zależności z
+`backend/requirements-dev.txt`; testy oznaczone `postgres_e2e` nadal wymagają
+rzeczywistego PostgreSQL/RabbitMQ lub równoważnego środowiska HIL.
