@@ -211,6 +211,37 @@ export interface ConsentHistoryEvent {
   occurred_at: string;
 }
 
+export type VirtualNumberTier = "FREE" | "GOLD" | "PLATINUM";
+export type VirtualCallState = "IDLE" | "DIALING" | "RINGING" | "ACTIVE" | "DISCONNECTED";
+
+export interface VirtualNumberCandidate {
+  alias: string;
+  tier: VirtualNumberTier;
+  score: number;
+  e164: string;
+  status: "CANDIDATE_UNVERIFIED";
+}
+
+export interface VirtualPhoneProxySession {
+  session_id: string;
+  caller_uri: string;
+  callee_e164: string;
+  virtual_proxy_did: string;
+  owner_id: string;
+  expires_at: number;
+  status: "ACTIVE" | "EXPIRED" | "DISCONNECTED";
+}
+
+export interface CommunicationProfile {
+  key: string;
+  family: string;
+  standards: string[];
+  mode: "active" | "simulator" | "catalog-only";
+  purpose: string;
+  required_components: string[];
+  safety_boundary: string;
+}
+
 export interface GatewayEvent {
   type: string;
   [key: string]: unknown;
@@ -605,6 +636,58 @@ export class ApiClient {
     return this.request<ConsentHistoryEvent[]>(
       "/v1/consents/" + encodeURIComponent(recipientE164) + "/history?" + query.toString(),
     );
+  }
+
+  generateVirtualNumbers(prefix = "+48", count = 8): Promise<{ numbers: VirtualNumberCandidate[]; operator_verified: boolean }> {
+    return this.request("/v1/virtual-phone/numbers/generate", {
+      method: "POST",
+      body: this.jsonBody({ prefix, count }),
+    });
+  }
+
+  validateVirtualCli(cli: string, attestation = "A"): Promise<Record<string, unknown>> {
+    return this.request("/v1/virtual-phone/cli/validate", {
+      method: "POST",
+      body: this.jsonBody({ cli, attestation }),
+    });
+  }
+
+  createVirtualProxy(payload: {
+    caller_uri: string;
+    callee_e164: string;
+    virtual_proxy_did: string;
+    ttl_seconds?: number;
+  }): Promise<VirtualPhoneProxySession> {
+    return this.request<VirtualPhoneProxySession>("/v1/virtual-phone/proxy-sessions", {
+      method: "POST",
+      body: this.jsonBody(payload),
+    });
+  }
+
+  createReverseEmailAlias(contactEmail: string, ownerAlias: string): Promise<{ reverse_alias: string; active: boolean }> {
+    return this.request("/v1/virtual-phone/email/reverse-alias", {
+      method: "POST",
+      body: this.jsonBody({ contact_email: contactEmail, owner_alias: ownerAlias }),
+    });
+  }
+
+  createVirtualCall(caller: string, calleeAlias: string): Promise<{ call_id: string; state: VirtualCallState }> {
+    return this.request("/v1/virtual-phone/calls", {
+      method: "POST",
+      body: this.jsonBody({ caller, callee_alias: calleeAlias }),
+    });
+  }
+
+  transitionVirtualCall(callId: string, event: "ring" | "answer" | "disconnect"): Promise<{ call_id: string; state: VirtualCallState }> {
+    return this.request("/v1/virtual-phone/calls/" + encodeURIComponent(callId) + "/transition", {
+      method: "POST",
+      body: this.jsonBody({ event }),
+    });
+  }
+
+  listCommunicationProfiles(mode?: CommunicationProfile["mode"]): Promise<{ profiles: CommunicationProfile[] }> {
+    const query = mode ? "?mode=" + encodeURIComponent(mode) : "";
+    return this.request("/v1/communication/profiles" + query);
   }
 
   createWebSocket(): WebSocket {
