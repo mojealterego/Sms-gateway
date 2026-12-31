@@ -67,7 +67,10 @@ class LayerSnapshotter:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         if target.exists() or target.is_symlink():
                             self._remove(target)
-                        archive.extract(member, root)
+                        try:
+                            archive.extract(member, root, filter="data")
+                        except TypeError:  # Python < 3.12
+                            archive.extract(member, root)
 
     def commit(self, source: str | Path, destination: str | Path) -> None:
         source_path = Path(source).resolve()
