@@ -337,3 +337,16 @@ Status O-00R.1: **IMPLEMENTED — OCI LOCAL BUILD/RUN VERIFIED; KERNEL FEATURES 
 - [ ] Brak uprzywilejowanego veth/DNS bridge i zewnętrznego OCI registry; obecna sieć jest deterministyczną warstwą userspace.
 
 Status O-00R.2: **IMPLEMENTED — LOCAL REGISTRY/SNAPSHOT/NETWORK VERIFIED; EXTERNAL PROVIDERS GATED**.
+
+
+## O-00R.3 — zewnętrzny registry, kernel network backend i nowe artefakty (2026-12-31)
+
+- [x] Dodano klienta OCI Distribution API v2 z wymuszeniem HTTPS poza localhost, uploadem blobów i weryfikacją digestów.
+- [x] Dodano opcjonalny uprzywilejowany backend bridge/veth/netns oparty na argv-only `iproute2`, z planem, rollbackiem i fail-closed.
+- [x] Zarejestrowano nowe artefakty: `Server-main.zip`, `Telegram-master.zip`, `whatsup-main.zip`, `ai_simulation-main.zip`, `wangle-main.zip`.
+- [x] Zweryfikowano ich role: Server = tooling/runtime reference, Telegram/WhatsUp = frontend, AI simulation/Wangle = tooling/network reference.
+- [x] Naprawiono i uruchomiono test rejestru źródeł: **11 passed**.
+- [x] Test planu kernel network: **3 passed**.
+- [ ] Fizyczne utworzenie bridge/veth/netns pozostaje zależne od root + CAP_NET_ADMIN; host nadal nie udostępnia tej bramki.
+
+Status O-00R.3: **IMPLEMENTED — HTTP REGISTRY/KERNEL PLAN/SOURCE INTEGRATION VERIFIED; PRIVILEGED APPLY GATED**.
