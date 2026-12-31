@@ -439,9 +439,10 @@ async def resolve_virtual_callback(session_id: str, payload: dict, tenant: str =
 @app.post("/v1/virtual-phone/email/reverse-alias")
 async def create_reverse_email_alias_endpoint(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
     try:
+        contact_email = str(payload.get("contact_email", ""))
         alias = generate_reverse_alias(
             owner_id=tenant,
-            contact_email=str(payload.get("contact_email", "")),
+            contact_email=contact_email,
             secret=reveal_secret(settings.internal_callback_secret).encode(),
         )
         owner_alias = str(payload.get("owner_alias", ""))
@@ -453,7 +454,7 @@ async def create_reverse_email_alias_endpoint(payload: dict, tenant: str = Depen
                 DO UPDATE SET active=TRUE
             """), {
                 "tenant": tenant, "owner_alias": owner_alias,
-                "contact_email": payload["contact_email"], "reverse_alias": alias,
+                "contact_email": contact_email, "reverse_alias": alias,
             })
         return {"reverse_alias": alias, "active": True}
     except (ValueError, VirtualPhoneError) as exc:
