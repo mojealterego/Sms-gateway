@@ -10,8 +10,10 @@ from typing import Any
 
 try:
     from .omega_engine import EngineError, RootlessEngine
+    from .omega_network import VirtualNetworkManager
 except ImportError:  # direct script execution
     from omega_engine import EngineError, RootlessEngine
+    from omega_network import VirtualNetworkManager
 
 
 class ComposeError(RuntimeError):
@@ -58,6 +60,19 @@ class ComposeProject:
         self.config = config
         self.services = config["services"]
         self.engine = RootlessEngine(root)
+        self.network_manager = VirtualNetworkManager(Path(root) / "networks")
+        network = config.get("omega_network")
+        self.network_name = None
+        self.network_subnet = "10.240.0.0/24"
+        if network is not None:
+            if isinstance(network, str):
+                self.network_name = network
+            elif isinstance(network, dict) and isinstance(network.get("name"), str):
+                self.network_name = network["name"]
+                self.network_subnet = str(network.get("subnet", self.network_subnet))
+            else:
+                raise ComposeError("omega_network must be a name or mapping")
+            self.network_manager.create(self.network_name, self.network_subnet)
         self._validate()
 
     def _validate(self) -> None:
@@ -90,13 +105,21 @@ class ComposeProject:
         try:
             for name in self._order():
                 spec = self.services[name]
+                environment = {
+                    str(key): str(value)
+                    for key, value in (spec.get("environment") or {}).items()
+                }
+                if self.network_name:
+                    endpoint = self.network_manager.connect(
+                        self.network_name,
+                        name,
+                        aliases=tuple(spec.get("aliases", [])),
+                    )
+                    environment.update(self.network_manager.environment(self.network_name, name))
                 record = self.engine.start(
                     name,
                     _argv(spec["command"]),
-                    environment={
-                        str(key): str(value)
-                        for key, value in (spec.get("environment") or {}).items()
-                    },
+                    environment=environment,
                     working_dir=spec.get("working_dir"),
                 )
                 started.append(name)
