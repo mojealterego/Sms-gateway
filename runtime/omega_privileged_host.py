@@ -20,6 +20,7 @@ from typing import Any
 
 try:
     from .omega_isolation import CgroupV2Controller, IsolationError, probe_isolation
+    from .omega_capabilities import CapabilityAuthority, CapabilityError, OMEGA_CAP_NET_ADMIN
     from .omega_kernel_network import (
         BridgePlan,
         KernelNetworkBackend,
@@ -28,6 +29,7 @@ try:
     )
 except ImportError:  # direct script execution
     from omega_isolation import CgroupV2Controller, IsolationError, probe_isolation
+    from omega_capabilities import CapabilityAuthority, CapabilityError, OMEGA_CAP_NET_ADMIN
     from omega_kernel_network import (
         BridgePlan,
         KernelNetworkBackend,
@@ -58,6 +60,7 @@ class PrivilegedHost:
         secret: bytes,
         socket_path: str | Path = "/run/omega/sms-gateway.sock",
         clock: callable = time.time,
+        capability_secret: bytes | None = None,
         max_clock_skew: int = 60,
     ) -> None:
         if len(secret) < 32:
@@ -66,6 +69,7 @@ class PrivilegedHost:
         self.socket_path = Path(socket_path)
         self.clock = clock
         self.max_clock_skew = max_clock_skew
+        self.capabilities = CapabilityAuthority(capability_secret or secret, clock=clock)
         self._nonces: set[str] = set()
         self.network = KernelNetworkBackend()
 
@@ -123,14 +127,17 @@ class PrivilegedHost:
         if request.operation == "plan_network":
             return self._plan(request.payload).__dict__
         if request.operation == "apply_network":
+            self._require_capability(request, OMEGA_CAP_NET_ADMIN, "network")
             plan = self._plan(request.payload)
             self.network.apply(plan)
             return {"applied": True, "bridge": plan.bridge, "namespace": plan.namespace}
         if request.operation == "remove_network":
+            self._require_capability(request, OMEGA_CAP_NET_ADMIN, "network")
             plan = self._plan(request.payload)
             self.network.remove(plan)
             return {"removed": True, "bridge": plan.bridge, "namespace": plan.namespace}
         if request.operation == "create_cgroup":
+            self._require_capability(request, "omega.cgroup.admin", "cgroup")
             name = self._safe_name(request.payload.get("name"))
             limits = request.payload.get("limits", {})
             if not isinstance(limits, dict):
@@ -147,6 +154,15 @@ class PrivilegedHost:
             CgroupV2Controller().attach(path, pid)
             return {"attached": True, "pid": pid}
         raise PrivilegedHostError("operation is not implemented")
+
+    def _require_capability(self, request: HostRequest, scope: str, resource: str) -> None:
+        token = request.payload.get("capability")
+        if not isinstance(token, str):
+            raise PrivilegedHostError("capability token is required")
+        try:
+            self.capabilities.verify(token, required_scope=scope, resource=resource)
+        except CapabilityError as exc:
+            raise PrivilegedHostError(str(exc)) from exc
 
     def _plan(self, payload: dict[str, Any]) -> BridgePlan:
         values = {key: payload.get(key) for key in ("bridge", "namespace", "host_veth", "peer_veth", "address")}
