@@ -84,6 +84,7 @@ def _valid_production_settings():
         "pl_sip_password": "P" * 32,
         "public_ip": "8.8.8.8",
         "turn_host": "turn.example",
+        "freeswitch_password": "S" * 32,
     }
 
 
