@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import reveal_secret,settings
-from .communication_catalog import IntegrationMode, get_profile, list_profiles, validate_profile_request
+from .communication_catalog import PROFILES, IntegrationMode, get_profile, list_profiles, validate_profile_request
 from .security_intelligence import classify_signals, list_threat_classes
 from .android_gateway import ANDROID_WEBHOOK_EVENTS
 from .android_webhook_payload import normalize_android_failure_reason
@@ -228,7 +228,7 @@ async def health():
         "status": "ok",
         "sms_mode": settings.jasmin_mode,
         "voice_mode": settings.freeswitch_mode,
-        "communication_profiles": 17,
+        "communication_profiles": len(PROFILES),
         "omega_privileged_runtime": privileged_runtime.describe(),
     }
 
