@@ -35,6 +35,17 @@ from .jasmin_dlr import JasminDlrError,parse_native_dlr
 from .jasmin_mo import JasminMoError,parse_native_mo
 from .logging_security import QuerySecretRedactionFilter
 from .privileged_runtime import privileged_runtime
+from .virtual_phone import (
+    CallState,
+    create_proxy_session,
+    generate_candidate_batch,
+    generate_reverse_alias,
+    issue_outbound_identity,
+    normalize_e164,
+    resolve_proxy_callback,
+    transition_call,
+    VirtualPhoneError,
+)
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
 from .schemas import (ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewayDeviceStatusRequest,GatewaySimOut,GatewaySimPricingRequest,GatewaySimStatusRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
@@ -302,6 +313,191 @@ async def emulate_communication(payload: dict, tenant: str = Depends(require_api
         raise HTTPException(404, "Unknown communication profile") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/v1/virtual-phone/numbers/generate")
+async def generate_virtual_numbers(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
+    prefix = str(payload.get("prefix", "+48"))
+    count = int(payload.get("count", 8))
+    try:
+        candidates = generate_candidate_batch(prefix, count)
+        async with db.begin():
+            for candidate in candidates:
+                await db.execute(text("""
+                    INSERT INTO virtual_numbers(
+                        tenant_id, e164_number, alias_pattern, status, tier, vanity_score
+                    ) VALUES(CAST(:tenant AS uuid), :e164, :alias, :status, :tier, :score)
+                    ON CONFLICT (tenant_id, alias_pattern) DO NOTHING
+                """), {
+                    "tenant": tenant,
+                    "e164": candidate.e164,
+                    "alias": candidate.alias,
+                    "status": candidate.status,
+                    "tier": candidate.tier.value,
+                    "score": candidate.score,
+                })
+        return {"numbers": [candidate.__dict__ for candidate in candidates], "operator_verified": False}
+    except (ValueError, VirtualPhoneError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/v1/virtual-phone/cli/validate")
+async def validate_virtual_cli(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
+    try:
+        cli = normalize_e164(str(payload.get("cli", "")))
+        row = (await db.execute(text("""
+            SELECT e164_number, tenant_id, verified_at
+            FROM number_pool
+            WHERE tenant_id=CAST(:tenant AS uuid)
+              AND e164_number=:cli
+              AND status='ACTIVE'
+              AND verified_at IS NOT NULL
+            LIMIT 1
+        """), {"tenant": tenant, "cli": cli})).mappings().first()
+        dno = bool((await db.execute(text("""
+            SELECT 1 FROM dno_numbers WHERE e164_number=:cli AND active=TRUE
+        """), {"cli": cli})).scalar_one_or_none())
+        identity = issue_outbound_identity(
+            cli=cli,
+            owner_id=tenant,
+            verified_owner_id=str(row["tenant_id"]) if row else None,
+            dno=dno,
+            attestation=str(payload.get("attestation", "A")),
+        )
+        return {"valid": True, "cli": identity.cli, "attestation": identity.attestation,
+                "identity_header": identity.identity_header,
+                "asserted_identity": identity.asserted_identity, "dno": False}
+    except (ValueError, VirtualPhoneError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/v1/virtual-phone/proxy-sessions")
+async def create_virtual_proxy(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
+    try:
+        did = normalize_e164(str(payload.get("virtual_proxy_did", "")))
+        row = (await db.execute(text("""
+            SELECT 1 FROM number_pool
+            WHERE tenant_id=CAST(:tenant AS uuid)
+              AND e164_number=:did
+              AND status='ACTIVE'
+              AND verified_at IS NOT NULL
+            LIMIT 1
+        """), {"tenant": tenant, "did": did})).scalar_one_or_none()
+        if not row:
+            raise VirtualPhoneError("virtual_proxy_did must be an owned verified number")
+        session = create_proxy_session(
+            caller_uri=str(payload.get("caller_uri", "")),
+            callee_e164=str(payload.get("callee_e164", "")),
+            virtual_proxy_did=did,
+            owner_id=tenant,
+            ttl_seconds=int(payload.get("ttl_seconds", 3600)),
+        )
+        async with db.begin():
+            await db.execute(text("""
+                INSERT INTO virtual_proxy_sessions(
+                    id, tenant_id, caller_uri, callee_e164, virtual_proxy_did, expires_at
+                ) VALUES(CAST(:id AS uuid), CAST(:tenant AS uuid), :caller_uri, :callee,
+                        :did, to_timestamp(:expires_at))
+            """), {
+                "id": session.session_id,
+                "tenant": tenant,
+                "caller_uri": session.caller_uri,
+                "callee": session.callee_e164,
+                "did": session.virtual_proxy_did,
+                "expires_at": session.expires_at,
+            })
+        return session.__dict__
+    except (ValueError, VirtualPhoneError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/internal/virtual-phone/callback/{session_id}")
+async def resolve_virtual_callback(session_id: str, payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
+    row = (await db.execute(text("""
+        SELECT id, caller_uri, callee_e164, virtual_proxy_did, expires_at, status
+        FROM virtual_proxy_sessions
+        WHERE id=CAST(:id AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+    """), {"id": session_id, "tenant": tenant})).mappings().first()
+    if not row:
+        raise HTTPException(404, "proxy session not found")
+    try:
+        session = create_proxy_session(
+            caller_uri=row["caller_uri"],
+            callee_e164=row["callee_e164"],
+            virtual_proxy_did=row["virtual_proxy_did"],
+            owner_id=tenant,
+            ttl_seconds=max(60, int((row["expires_at"] - datetime.now(timezone.utc)).total_seconds())),
+        )
+        result = resolve_proxy_callback(session, target_e164=str(payload.get("target_e164", row["callee_e164"])))
+        result["session_id"] = session_id
+        return result
+    except (ValueError, VirtualPhoneError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/v1/virtual-phone/email/reverse-alias")
+async def create_reverse_email_alias_endpoint(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
+    try:
+        alias = generate_reverse_alias(
+            owner_id=tenant,
+            contact_email=str(payload.get("contact_email", "")),
+            secret=reveal_secret(settings.internal_callback_secret).encode(),
+        )
+        owner_alias = str(payload.get("owner_alias", ""))
+        async with db.begin():
+            await db.execute(text("""
+                INSERT INTO reverse_email_aliases(tenant_id, owner_alias, contact_email, reverse_alias)
+                VALUES(CAST(:tenant AS uuid), :owner_alias, :contact_email, :reverse_alias)
+                ON CONFLICT (tenant_id, owner_alias, contact_email)
+                DO UPDATE SET active=TRUE
+            """), {
+                "tenant": tenant, "owner_alias": owner_alias,
+                "contact_email": payload["contact_email"], "reverse_alias": alias,
+            })
+        return {"reverse_alias": alias, "active": True}
+    except (ValueError, VirtualPhoneError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/v1/virtual-phone/calls")
+async def create_virtual_call(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
+    call_id = str(payload.get("call_id") or uuid.uuid4())
+    try:
+        state = transition_call(CallState.IDLE, "dial")
+        async with db.begin():
+            await db.execute(text("""
+                INSERT INTO virtual_call_session_logs(tenant_id, call_id, caller, callee_alias, state)
+                VALUES(CAST(:tenant AS uuid), :call_id, :caller, :callee_alias, :state)
+            """), {
+                "tenant": tenant, "call_id": call_id,
+                "caller": str(payload.get("caller", "")),
+                "callee_alias": str(payload.get("callee_alias", "")),
+                "state": state.value,
+            })
+        return {"call_id": call_id, "state": state.value}
+    except (ValueError, VirtualPhoneError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/v1/virtual-phone/calls/{call_id}/transition")
+async def transition_virtual_call(call_id: str, payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
+    event = str(payload.get("event", ""))
+    row = (await db.execute(text("""
+        SELECT state FROM virtual_call_session_logs
+        WHERE tenant_id=CAST(:tenant AS uuid) AND call_id=:call_id
+    """), {"tenant": tenant, "call_id": call_id})).scalar_one_or_none()
+    if not row:
+        raise HTTPException(404, "call session not found")
+    try:
+        next_state = transition_call(CallState(str(row)), event)
+        async with db.begin():
+            await db.execute(text("""
+                UPDATE virtual_call_session_logs SET state=:state, updated_at=now()
+                WHERE tenant_id=CAST(:tenant AS uuid) AND call_id=:call_id
+            """), {"tenant": tenant, "call_id": call_id, "state": next_state.value})
+        return {"call_id": call_id, "state": next_state.value}
+    except VirtualPhoneError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.get("/v1/runtime/privileged")
