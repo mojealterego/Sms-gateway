@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
 
+from .omega_isolation import CgroupV2Controller, IsolationError, isolated_argv
+
 
 class EngineError(RuntimeError):
     pass
@@ -46,12 +48,22 @@ class RootlessEngine:
         *,
         environment: Mapping[str, str] | None = None,
         working_dir: str | Path | None = None,
+        isolation: str = "process",
+        cgroup_limits: Mapping[str, str] | None = None,
     ) -> ProcessRecord:
         if not name or "/" in name or name in {".", ".."}:
             raise EngineError("invalid service name")
         argv = tuple(str(item) for item in command)
         if not argv or not argv[0]:
             raise EngineError("service command must not be empty")
+        if isolation not in {"process", "userns"}:
+            raise EngineError("isolation must be process or userns")
+        launch_argv = argv
+        if isolation == "userns":
+            try:
+                launch_argv = tuple(isolated_argv(argv))
+            except IsolationError as exc:
+                raise EngineError(str(exc)) from exc
         state_dir = self.state_root / name
         state_dir.mkdir(parents=True, exist_ok=True)
         existing = self._read_record(name)
@@ -65,7 +77,7 @@ class RootlessEngine:
         cwd.mkdir(parents=True, exist_ok=True)
         with log_path.open("ab") as log_file:
             process = subprocess.Popen(
-                argv,
+                launch_argv,
                 cwd=cwd,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -75,6 +87,20 @@ class RootlessEngine:
                 close_fds=True,
             )
         self._processes[name] = process
+        cgroup_path = None
+        if cgroup_limits:
+            try:
+                controller = CgroupV2Controller()
+                cgroup_path = str(controller.create(name, limits=cgroup_limits))
+                controller.attach(Path(cgroup_path), process.pid)
+            except (IsolationError, OSError) as exc:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=1)
+                self._processes.pop(name, None)
+                raise EngineError(str(exc)) from exc
         record = ProcessRecord(name, process.pid, argv, state_dir)
         (state_dir / "record.json").write_text(
             json.dumps(
@@ -84,6 +110,9 @@ class RootlessEngine:
                     "command": list(record.command),
                     "state_dir": str(record.state_dir),
                     "cwd": str(cwd),
+                    "launch_command": list(launch_argv),
+                    "isolation": isolation,
+                    "cgroup": cgroup_path,
                 },
                 sort_keys=True,
             ),
@@ -193,6 +222,7 @@ class RootlessEngine:
 def _cli() -> int:
     parser = argparse.ArgumentParser(prog="omega-engine")
     parser.add_argument("--root", default=".omega-engine")
+    parser.add_argument("--isolation", choices=("process", "userns"), default="process")
     sub = parser.add_subparsers(dest="action", required=True)
     start = sub.add_parser("start")
     start.add_argument("name")
@@ -208,7 +238,7 @@ def _cli() -> int:
     if args.action == "start":
         if args.command and args.command[0] == "--":
             args.command.pop(0)
-        engine.start(args.name, args.command)
+        engine.start(args.name, args.command, isolation=args.isolation)
     elif args.action == "stop":
         engine.stop(args.name)
     elif args.action == "status":
