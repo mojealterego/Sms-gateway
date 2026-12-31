@@ -15,7 +15,7 @@ from app.sms_queue import (
 )
 
 
-MESSAGE_ID = "00000000-0000-4000-8000-000000000001"
+MESSAGE_ID = "00000000-0000-4000-8000-00000000000a"
 
 
 class FakeExchange:
