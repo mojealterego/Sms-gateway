@@ -363,3 +363,16 @@ Status O-00R.3: **IMPLEMENTED — HTTP REGISTRY/KERNEL PLAN/SOURCE INTEGRATION V
 - [ ] Agent nie został uruchomiony na bieżącym executorze, ponieważ host ma uid 1000, pusty bounding set, `no-new-privs=1` i brak `CAP_NET_ADMIN`.
 
 Status O-00R.4: **IMPLEMENTED — PRIVILEGED HOST/EXECUTOR READY FOR DEPLOYMENT ON CAPABLE HOST; CURRENT HOST BLOCKED**.
+
+
+## O-00R.5 — OMEGA_CAP_NET_ADMIN (2026-12-31)
+
+- [x] Dodano podpisany userspace capability token `OMEGA_CAP_NET_ADMIN`.
+- [x] Token ma scope, resource, subject, TTL, nonce, HMAC signature i revocation.
+- [x] Host agent wymaga capability dla `apply_network`, `remove_network` i operacji cgroup.
+- [x] Executor nie może wykonać mutacji sieci bez tokenu.
+- [x] Bootstrap tworzy oddzielny sekret capability poza sekretem transportu hosta.
+- [x] Test capability: **3 passed**; test host policy po integracji: **5 passed**.
+- [ ] To jest odpowiednik autoryzacji userspace/brokera, nie nowy bit kernela. Nadanie praw netlink nadal wykonuje host z realnym `CAP_NET_ADMIN`.
+
+Status O-00R.5: **IMPLEMENTED — OMEGA_CAP_NET_ADMIN VERIFIED AS SIGNED USERSpace BROKER CAPABILITY**.
