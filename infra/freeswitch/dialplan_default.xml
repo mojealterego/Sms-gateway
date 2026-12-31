@@ -43,7 +43,7 @@
       </condition>
     </extension>
 
-    <!-- No static agent1001 route: inbound DID-to-user mapping is not yet
+    <!-- No static agent route: inbound DID-to-user mapping is not yet
          provisioned or tenant-scoped. Unknown/inbound destinations fail closed. -->
     <extension name="reject-unrouted-or-non-polish-destination">
       <condition field="destination_number" expression="^.*$">
