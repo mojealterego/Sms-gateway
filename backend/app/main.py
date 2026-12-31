@@ -385,6 +385,7 @@ async def create_virtual_proxy(payload: dict, tenant: str = Depends(require_api_
         """), {"tenant": tenant, "did": did})).scalar_one_or_none()
         if not row:
             raise VirtualPhoneError("virtual_proxy_did must be an owned verified number")
+        await db.commit()
         session = create_proxy_session(
             caller_uri=str(payload.get("caller_uri", "")),
             callee_e164=str(payload.get("callee_e164", "")),
@@ -490,6 +491,7 @@ async def transition_virtual_call(call_id: str, payload: dict, tenant: str = Dep
         raise HTTPException(404, "call session not found")
     try:
         next_state = transition_call(CallState(str(row)), event)
+        await db.commit()
         async with db.begin():
             await db.execute(text("""
                 UPDATE virtual_call_session_logs SET state=:state, updated_at=now()
