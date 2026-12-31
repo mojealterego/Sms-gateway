@@ -39,7 +39,7 @@ def test_access_log_filter_redacts_token_in_message_and_mapping_args():
         __file__,
         10,
         "callback=%(url)s",
-        {"url": "/callback?token=secret"},
+        ({"url": "/callback?token=secret"},),
         None,
     )
     QuerySecretRedactionFilter().filter(record)
