@@ -280,6 +280,7 @@ Status O-00: **OPEN**. Kod testów i runner są obecne; wykonanie runtime nadal 
 - [x] Run `52907219349` został rzeczywiście utworzony, ale job nie rozpoczął kroków: konto GitHub jest zablokowane z powodu problemu rozliczeniowego.
 - [x] Zbadano dostarczone źródła Docker/Moby, Compose, PostgreSQL, RabbitMQ, asyncpg, aio-pika, apt/pip/uv/devpi/pypiserver/warehouse/cgroups.
 - [x] Potwierdzono, że executor nie ma Docker Engine, Docker CLI, containerd, runc, Erlanga, `fuse-overlayfs`, `slirp4netns` ani zamontowanego `/sys/fs/cgroup`; rootless namespaces same nie zapewniają runtime kontenerów.
+- [x] Przekazane binarium `docker-compose-Linux-x86_64` uruchomiono bez roota; raportuje `docker-compose version 1.29.2`, więc jest Compose v1 i nie spełnia wymogu Compose v2.
 - [ ] Cztery testy PostgreSQL/RabbitMQ nadal nie zostały wykonane. O-00 pozostaje OPEN.
 
 Dowód runa: https://github.com/mojealterego/Sms-gateway/actions/runs/52907219349
