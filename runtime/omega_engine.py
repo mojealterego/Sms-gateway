@@ -35,6 +35,7 @@ class RootlessEngine:
         self.state_root = self.root / "state"
         self.log_root = self.root / "logs"
         self.work_root = self.root / "work"
+        self._processes: dict[str, subprocess.Popen[bytes]] = {}
         for path in (self.state_root, self.log_root, self.work_root):
             path.mkdir(parents=True, exist_ok=True)
 
@@ -73,6 +74,7 @@ class RootlessEngine:
                 start_new_session=True,
                 close_fds=True,
             )
+        self._processes[name] = process
         record = ProcessRecord(name, process.pid, argv, state_dir)
         (state_dir / "record.json").write_text(
             json.dumps(
@@ -105,6 +107,13 @@ class RootlessEngine:
                 os.killpg(record.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        process = self._processes.get(name)
+        if process is not None:
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            self._processes.pop(name, None)
 
     def status(self) -> list[dict[str, object]]:
         rows: list[dict[str, object]] = []
@@ -158,6 +167,14 @@ class RootlessEngine:
             return False
         except PermissionError:
             return True
+        proc_stat = Path(f"/proc/{pid}/stat")
+        if proc_stat.exists():
+            try:
+                state = proc_stat.read_text(encoding="utf-8").split()[2]
+            except (OSError, IndexError):
+                state = ""
+            if state == "Z":
+                return False
         return True
 
     def _read_record(self, name: str) -> ProcessRecord | None:
