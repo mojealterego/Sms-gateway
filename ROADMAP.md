@@ -272,3 +272,15 @@ Status: projekt sandboxa przeanalizowany; nie wdrożono jeszcze plików `sandbox
 - [ ] Dopiero po wykonaniu powyższych punktów zamknąć O-00 i przejść do O-01.
 
 Status O-00: **OPEN**. Kod testów i runner są obecne; wykonanie runtime nadal nie jest potwierdzone. Nie oznaczać PASS na podstawie przygotowania skryptu ani analizy statycznej.
+
+### O-00 — aktualizacja środowiska wykonawczego (2026-12-31)
+
+- [x] Dodano workflow `.github/workflows/o00-postgres-rabbitmq-e2e.yml` uruchamiający Docker Engine/Compose v2, dokładne zależności Python, runner O-00 i upload artefaktów.
+- [x] Workflow został przyjęty na `main` w commicie `abff1f34cb0c7b894a57b47ef41b341742b53323`.
+- [x] Run `52907219349` został rzeczywiście utworzony, ale job nie rozpoczął kroków: konto GitHub jest zablokowane z powodu problemu rozliczeniowego.
+- [x] Zbadano dostarczone źródła Docker/Moby, Compose, PostgreSQL, RabbitMQ, asyncpg, aio-pika, apt/pip/uv/devpi/pypiserver/warehouse/cgroups.
+- [x] Potwierdzono, że executor nie ma Docker Engine, Docker CLI, containerd, runc, Erlanga, `fuse-overlayfs`, `slirp4netns` ani zamontowanego `/sys/fs/cgroup`; rootless namespaces same nie zapewniają runtime kontenerów.
+- [ ] Cztery testy PostgreSQL/RabbitMQ nadal nie zostały wykonane. O-00 pozostaje OPEN.
+
+Dowód runa: https://github.com/mojealterego/Sms-gateway/actions/runs/52907219349
+
