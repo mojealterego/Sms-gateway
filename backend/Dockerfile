@@ -10,7 +10,7 @@ ENV PIP_NO_CACHE_DIR=1
 WORKDIR /build
 RUN python -m venv "${VIRTUAL_ENV}"
 
-COPY requirements.txt ./requirements.txt
+COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --no-compile --disable-pip-version-check -r requirements.txt
 
 
@@ -34,7 +34,8 @@ RUN groupadd --gid 10001 app \
     && install -d --owner=10001 --group=10001 /app
 
 COPY --from=builder /opt/venv /opt/venv
-COPY --chown=10001:10001 app ./app
+COPY --chown=10001:10001 backend/app ./app
+COPY --chown=10001:10001 runtime ./runtime
 
 USER 10001:10001
 
