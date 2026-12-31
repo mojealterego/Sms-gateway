@@ -387,3 +387,12 @@ Status O-00R.5: **IMPLEMENTED — OMEGA_CAP_NET_ADMIN VERIFIED AS SIGNED USERSpa
 - [x] Zintegrowano opcjonalny nieuprzywilejowany adapter do podpisanego hosta Omega; operacje bridge/veth/netns/cgroup pozostają za Unix socketem i krótkotrwałym tokenem.
 - [x] Dodano testy katalogu i klasyfikatora.
 - [ ] Fizyczne drivery radiowe/optyczne/satelitarne wymagają konkretnego sprzętu, licencji, sterowników i testu HIL; do tego czasu pozostają jawnie `catalog-only`.
+
+
+### O-00R.7 — Rootless odpowiedniki driverów i infrastruktury
+
+- [x] Dodano userspace'owy emulator dla wszystkich profili dotychczas oznaczonych `catalog-only`.
+- [x] Emulator generuje podpisane koperty, deterministyczne ID, audyt i weryfikację integralności bez dostępu do urządzeń.
+- [x] Dodano in-process odpowiednik PostgreSQL claim/lease oraz RabbitMQ publish/consume/ack/nack/requeue/DLQ.
+- [x] Dodano rootless runner sprawdzający składnię, Compose source, emulowane transporty i współbieżny duplicate-delivery.
+- [ ] Pełna bramka `pytest -m postgres_e2e` i build obrazu nadal wymagają uruchomienia przypiętego środowiska; rootless PASS nie zastępuje testu fizycznego.
