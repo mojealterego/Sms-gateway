@@ -448,3 +448,15 @@ python3 scripts/run_rootless_verification.py --full
 Tryb `--full` wymaga przypiętych zależności z
 `backend/requirements-dev.txt`; testy oznaczone `postgres_e2e` nadal wymagają
 rzeczywistego PostgreSQL/RabbitMQ lub równoważnego środowiska HIL.
+
+
+## All Virtual Phone / GOWM-X
+
+Integracja dokumentu „Projekt Aplikacji All Virtual Phone” znajduje się w
+[docs/ALL_VIRTUAL_PHONE_INTEGRATION.md](docs/ALL_VIRTUAL_PHONE_INTEGRATION.md).
+Obejmuje legalny routing zweryfikowanych DID, antyspoofing CLI/DNO, vanity
+candidates, DNI callback proxy, reverse-alias e-mail, CDR i maszynę stanów
+połączeń. Klient frontendowy ma typowane metody dla tych endpointów.
+
+Generator numerów nie tworzy numerów operatorskich: wynik ma status
+CANDIDATE_UNVERIFIED i wymaga późniejszego potwierdzenia własności/dzierżawy.
