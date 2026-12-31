@@ -10,9 +10,11 @@ from typing import Any
 
 try:
     from .omega_engine import EngineError, RootlessEngine
+    from .omega_docker import DockerEquivalent, OciError
     from .omega_network import VirtualNetworkManager
 except ImportError:  # direct script execution
     from omega_engine import EngineError, RootlessEngine
+    from omega_docker import DockerEquivalent, OciError
     from omega_network import VirtualNetworkManager
 
 
@@ -60,6 +62,8 @@ class ComposeProject:
         self.config = config
         self.services = config["services"]
         self.engine = RootlessEngine(root)
+        self.docker = DockerEquivalent(root)
+        self.images: dict[str, str] = {}
         self.network_manager = VirtualNetworkManager(Path(root) / "networks")
         network = config.get("omega_network")
         self.network_name = None
@@ -79,8 +83,10 @@ class ComposeProject:
         for name, spec in self.services.items():
             if not isinstance(name, str) or not isinstance(spec, dict):
                 raise ComposeError("service names and definitions must be mappings")
-            if "command" not in spec:
-                raise ComposeError(f"service {name} has no command")
+            if "command" not in spec and "build" not in spec and "image" not in spec:
+                raise ComposeError(f"service {name} requires command, build or image")
+            if "build" in spec and not isinstance(spec["build"], (str, dict)):
+                raise ComposeError(f"service {name} build must be a path or mapping")
             for dependency in _dependencies(spec):
                 if dependency not in self.services:
                     raise ComposeError(f"service {name} depends on unknown service {dependency}")
@@ -116,12 +122,41 @@ class ComposeProject:
                         aliases=tuple(spec.get("aliases", [])),
                     )
                     environment.update(self.network_manager.environment(self.network_name, name))
-                record = self.engine.start(
-                    name,
-                    _argv(spec["command"]),
-                    environment=environment,
-                    working_dir=spec.get("working_dir"),
-                )
+                command = _argv(spec["command"]) if "command" in spec else None
+                image = spec.get("image")
+                if "build" in spec:
+                    build_spec = spec["build"]
+                    context = build_spec if isinstance(build_spec, str) else build_spec.get("context", ".")
+                    if not isinstance(context, str):
+                        raise ComposeError(f"service {name} build context must be a path")
+                    image = str(image or f"omega-{name}-local").replace("/", "-").replace(":", "-")
+                    if command is None:
+                        raise ComposeError(f"service {name} requires command when build is used")
+                    self.docker.build(
+                        image,
+                        context,
+                        command=command,
+                        environment=environment,
+                        working_dir=str(spec.get("working_dir", "/")),
+                    )
+                    self.images[name] = image
+                if image and "build" not in spec:
+                    raise ComposeError(f"service {name} image requires a locally built Omega image")
+                if image and "build" in spec:
+                    record = self.docker.run(
+                        image,
+                        name,
+                        command=command,
+                        environment=environment,
+                        isolation=str(spec.get("isolation", "process")),
+                    )
+                else:
+                    record = self.engine.start(
+                        name,
+                        command or [],
+                        environment=environment,
+                        working_dir=spec.get("working_dir"),
+                    )
                 started.append(name)
                 health = spec.get("healthcheck")
                 if health:
