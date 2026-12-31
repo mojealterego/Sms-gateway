@@ -10,6 +10,7 @@ repo_root=${1:-/opt/sms-gateway}
 python_bin=${PYTHON_BIN:-/usr/bin/python3}
 runtime_dir=/run/omega
 secret_file=/etc/omega/sms-gateway.host.secret
+capability_secret_file=/etc/omega/sms-gateway.capability.secret
 unit_file=/etc/systemd/system/omega-sms-gateway-host.service
 socket_file=${runtime_dir}/sms-gateway.sock
 
@@ -31,6 +32,14 @@ PY
   chmod 0600 "${secret_file}"
 fi
 
+if [[ ! -s "${capability_secret_file}" ]]; then
+  "${python_bin}" - <<'PY' >"${capability_secret_file}"
+import secrets
+print(secrets.token_urlsafe(64))
+PY
+  chmod 0600 "${capability_secret_file}"
+fi
+
 cat >"${unit_file}" <<UNIT
 [Unit]
 Description=Omega SMS Gateway capability host
@@ -41,7 +50,7 @@ Before=network.target
 Type=simple
 User=root
 Group=root
-ExecStart=${python_bin} ${repo_root}/runtime/omega_privileged_host.py --socket ${socket_file} --secret-file ${secret_file}
+ExecStart=${python_bin} ${repo_root}/runtime/omega_privileged_host.py --socket ${socket_file} --secret-file ${secret_file} --capability-secret-file ${capability_secret_file}
 Restart=on-failure
 RestartSec=2
 UMask=0077
