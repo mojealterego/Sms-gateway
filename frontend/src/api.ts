@@ -639,14 +639,14 @@ export class ApiClient {
   }
 
   generateVirtualNumbers(prefix = "+48", count = 8): Promise<{ numbers: VirtualNumberCandidate[]; operator_verified: boolean }> {
-    return this.request("/v1/virtual-phone/numbers/generate", {
+    return this.request<{ numbers: VirtualNumberCandidate[]; operator_verified: boolean }>("/v1/virtual-phone/numbers/generate", {
       method: "POST",
       body: this.jsonBody({ prefix, count }),
     });
   }
 
   validateVirtualCli(cli: string, attestation = "A"): Promise<Record<string, unknown>> {
-    return this.request("/v1/virtual-phone/cli/validate", {
+    return this.request<Record<string, unknown>>("/v1/virtual-phone/cli/validate", {
       method: "POST",
       body: this.jsonBody({ cli, attestation }),
     });
@@ -665,21 +665,21 @@ export class ApiClient {
   }
 
   createReverseEmailAlias(contactEmail: string, ownerAlias: string): Promise<{ reverse_alias: string; active: boolean }> {
-    return this.request("/v1/virtual-phone/email/reverse-alias", {
+    return this.request<{ reverse_alias: string; active: boolean }>("/v1/virtual-phone/email/reverse-alias", {
       method: "POST",
       body: this.jsonBody({ contact_email: contactEmail, owner_alias: ownerAlias }),
     });
   }
 
   createVirtualCall(caller: string, calleeAlias: string): Promise<{ call_id: string; state: VirtualCallState }> {
-    return this.request("/v1/virtual-phone/calls", {
+    return this.request<{ call_id: string; state: VirtualCallState }>("/v1/virtual-phone/calls", {
       method: "POST",
       body: this.jsonBody({ caller, callee_alias: calleeAlias }),
     });
   }
 
   transitionVirtualCall(callId: string, event: "ring" | "answer" | "disconnect"): Promise<{ call_id: string; state: VirtualCallState }> {
-    return this.request("/v1/virtual-phone/calls/" + encodeURIComponent(callId) + "/transition", {
+    return this.request<{ call_id: string; state: VirtualCallState }>("/v1/virtual-phone/calls/" + encodeURIComponent(callId) + "/transition", {
       method: "POST",
       body: this.jsonBody({ event }),
     });
@@ -687,7 +687,7 @@ export class ApiClient {
 
   listCommunicationProfiles(mode?: CommunicationProfile["mode"]): Promise<{ profiles: CommunicationProfile[] }> {
     const query = mode ? "?mode=" + encodeURIComponent(mode) : "";
-    return this.request("/v1/communication/profiles" + query);
+    return this.request<{ profiles: CommunicationProfile[] }>("/v1/communication/profiles" + query);
   }
 
   createWebSocket(): WebSocket {
