@@ -1,29 +1,25 @@
 {
-  "name": "sms-gateway-rootless",
+  "name": "sms-gateway-omega",
+  "omega_network": {
+    "name": "sms-private",
+    "subnet": "10.240.0.0/24"
+  },
   "services": {
     "postgres": {
-      "command": [
-        "python",
-        "-m",
-        "http.server",
-        "15432"
-      ],
-      "environment": {
-        "SMS_RUNTIME_ROLE": "postgres-emulator"
-      }
+      "x-omega-role": "postgres"
     },
     "rabbitmq": {
-      "depends_on": [
-        "postgres"
-      ],
-      "command": [
-        "python",
-        "-m",
-        "http.server",
-        "15672"
-      ],
+      "x-omega-role": "rabbitmq",
+      "depends_on": ["postgres"]
+    },
+    "worker": {
+      "depends_on": ["postgres", "rabbitmq"],
+      "command": ["python", "-m", "http.server", "18080"],
       "environment": {
-        "SMS_RUNTIME_ROLE": "rabbitmq-emulator"
+        "SMS_RUNTIME_ROLE": "backend-emulator"
+      },
+      "healthcheck": {
+        "test": ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18080', timeout=1)"]
       }
     }
   }
