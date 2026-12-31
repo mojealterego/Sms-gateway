@@ -12,101 +12,7 @@ class SourcePolicy(StrEnum):
     TOOLING_ONLY = "TOOLING_ONLY"
 
 
-@dataclass(frozen=True)
-class SourceIntegration:
-    key: str
-    artifact: str
-    policy: SourcePolicy
-    capabilities: tuple[str, ...]
-    runtime_enabled: bool
-    notes: str
-
-
-_SOURCES = (
-    SourceIntegration(
-        "TWILIO_LOCAL_EMULATOR",
-        "twilio-chatgpt-installable-plugin-v1.0.1.zip",
-        SourcePolicy.TEST_ONLY,
-        ("messaging", "verify", "voice", "webhooks"),
-        False,
-        "The supplied ZIP is skill documentation, not an emulator binary. Use only a local emulator endpoint.",
-    ),
-    SourceIntegration(
-        "ONLINE_SIM_BOT",
-        "OnlineSimBot-main.zip",
-        SourcePolicy.EXTERNAL_PROVIDER,
-        ("virtual_numbers", "inbox_polling"),
-        False,
-        "External virtual-number client; no token, scraping path or public OTP number is admitted to production.",
-    ),
-    SourceIntegration(
-        "SMS_MAN_VIRTUAL_NUMBERS",
-        "sms-man-virtual-numbers-main.zip",
-        SourcePolicy.EXTERNAL_PROVIDER,
-        ("activation_load_test",),
-        False,
-        "Activation/load-test material only; external account, billing, KYC, terms and rate limits are unverified.",
-    ),
-    SourceIntegration(
-        "ION_PHONE_INPUT",
-        "ion-intl-tel-input-master.zip",
-        SourcePolicy.FRONTEND_ONLY,
-        ("e164_input", "country_selection"),
-        False,
-        "UI dependency source; backend remains authoritative for E.164 validation.",
-    ),
-    SourceIntegration(
-        "DCACHE",
-        "dcache-master.zip",
-        SourcePolicy.TOOLING_ONLY,
-        ("storage_reference",),
-        False,
-        "Storage-system reference; not copied into the SMS runtime.",
-    ),
-    SourceIntegration(
-        "LITHO",
-        "litho-master.zip",
-        SourcePolicy.TOOLING_ONLY,
-        ("android_ui_reference",),
-        False,
-        "Android UI reference; no SMS transport capability.",
-    ),
-    SourceIntegration(
-        "NEWPIPE",
-        "NewPipe-dev.zip",
-        SourcePolicy.TOOLING_ONLY,
-        ("android_networking_reference",),
-        False,
-        "Unrelated media application; not a gateway dependency.",
-    ),
-    SourceIntegration(
-        "OPENR",
-        "openr-main.zip",
-        SourcePolicy.TOOLING_ONLY,
-        ("networking_reference",),
-        False,
-        "Network-control reference; no privileged runtime code is imported automatically.",
-    ),
-    SourceIntegration(
-        "OPEN_IOV",
-        "open-iov-master.zip",
-        SourcePolicy.TOOLING_ONLY,
-        ("virtual_io_reference",),
-        False,
-        "Virtual-I/O reference; integration requires a separate kernel/driver project.",
-    ),
-    SourceIntegration(
-        "ASTRYX",
-        "astryx-main.zip",
-        SourcePolicy.TOOLING_ONLY,
-        ("developer_tooling_reference",),
-        False,
-        "Developer-tooling source; no provider credentials or runtime entry point is imported.",
-    ),
-)
-
-
-    SourceIntegration(
+@dataclass(frozen=True,    SourceIntegration(
         "SERVER_ULTRA_RUNTIME",
         "Server-main.zip",
         SourcePolicy.TOOLING_ONLY,
@@ -146,6 +52,10 @@ _SOURCES = (
         False,
         "Wangle is a C++ networking reference; it is not copied into the Python gateway.",
     ),
+
+)
+
+
 class SourceIntegrationError(ValueError):
     pass
 
