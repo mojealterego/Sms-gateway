@@ -8,6 +8,6 @@ Materiały Skype/mobile/OTP nie są kopiowane do backendu bez audytu kontraktów
 
 ## Stan
 
-- 7 archiwów zapisano bezpośrednio w tym katalogu.
-- 3 duże archiwa (Skype-Clone-master.zip, skype-docs-main.zip, skypeopensource2-master.zip) pozostają w źródłowym intake i są zarejestrowane w MANIFEST.sha256; nie zostały zapisane w tym commicie z powodu limitu transferu obiektu GitHub.
+- 4 archiwa zapisano bezpośrednio w tym katalogu i zweryfikowano rozmiar obiektu.
+- 6 pozostałych archiwów pozostają w źródłowym intake i są zarejestrowane w MANIFEST.sha256; nie zostały zapisane w tym commicie z powodu limitu transferu obiektu GitHub.
 - Żaden materiał nie jest oznaczony jako PASS ani jako gotowa integracja.
