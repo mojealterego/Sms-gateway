@@ -18,3 +18,4 @@ secrets/
 *.pem
 
 .e2e-results/
+.omega-artifacts/
