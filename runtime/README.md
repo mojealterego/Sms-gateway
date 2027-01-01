@@ -11,6 +11,7 @@ Własny rootless odpowiednik Docker Engine/Compose dla lokalnego uruchamiania Sm
 - `omega_compose.py` — orkiestracja usług i zależności.
 - `omega_sdr.py` — receive-only kontrakt SDR z deterministycznym backendem SIL i wykrywaniem węzłów urządzeń bez transmisji;
 - `omega_kernel_driver.py` — read-only probe sterownika Linux oraz capability-gated plan XDP; nie ładuje modułów i nie wykonuje shella.
+- `omega_x_engine/` — wykonywalny pipeline OMEGA-X L0→L4: kontrakty, fuzja, grafowa detekcja i owner-only self-audit.
 
 ## Użycie
 
@@ -51,6 +52,20 @@ wyłącznie wykrywa nazwane węzły `/dev` i zawsze raportuje `transmit_enabled=
 `iproute2` i rzeczywisty bit `CAP_NET_ADMIN`. `KernelDriverContract.plan_xdp()`
 tworzy tylko audytowalny plan receive-only; jego wykonanie nadal należy do
 uprzywilejowanego hosta po autoryzacji.
+
+Pipeline uruchamia się bez sprzętu w SIL:
+
+```python
+from runtime.omega_x_engine import OmegaXEngine
+
+cycle = OmegaXEngine().process([
+    {"source": "sdr", "event_type": "rf_activity", "frequency_hz": 433920000},
+])
+```
+
+Warstwa L4 przyjmuje wyłącznie zasoby zarejestrowane przez właściciela i generuje
+plany obserwacji/walidacji. Nie skanuje celów zewnętrznych, nie wykonuje exploitów
+i nie stosuje automatycznej remediacji sieciowej.
 
 ## Własne odpowiedniki usług
 
