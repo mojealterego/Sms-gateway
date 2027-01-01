@@ -23,7 +23,7 @@ XDP/AF_XDP wymaga interfejsu, BPF/AF_XDP oraz uprawnień hosta. Brak tych warunk
 
 Kotlin core jest przygotowany do połączenia z `CallsManager`, FCM i Jetpack Compose. Ponieważ checkout nie zawiera Android SDK/Gradle toolchain, nie oznaczam APK jako zbudowanego.
 
-Manifesty SDK i Gradle są kontraktami dokładnych wersji. Zera SHA-256 oznaczają brak pobranego artefaktu, a nie fikcyjną weryfikację; provisioner odrzuca każdy lokalny pakiet bez zgodnego digestu.
+Manifesty SDK i Gradle zawierają rzeczywiste SHA-256 pobranych artefaktów: Gradle 8.13, command-line tools, Platform 37.2, Build Tools 35.0.0, AGP 8.13.2 i Kotlin Gradle Plugin 2.2.21. Bootstrap odrzuca każdy lokalny pakiet bez zgodnego digestu.
 
 ## Dowód
 
