@@ -16,6 +16,7 @@ SMS/SMPP, Android Gateway, SIP/RTP, XDP i runtime uprzywilejowany pozostają
 - `runtime/omega_x_engine/pipeline.py` — wykonywalny pipeline L0→L4;
 - `runtime/omega_x_engine/self_audit.py` — owner-only planner bez zewnętrznego targetingu;
 - `runtime/omega_x_engine/manifest.json` — manifest implementacji i wymagań fizycznych;
+- `runtime/omega_x_engine/addons.py` — dodatki zero-copy, PHY, GEO, graph, overlay, PQC i BTS;
 - `runtime/omega_sdr.py` — receive-only SDR/SIL;
 - `runtime/omega_kernel_driver.py` — probe sterownika Linux i plan XDP;
 - `runtime/omega_xdp.py` — capability-gated XDP/userspace path.
