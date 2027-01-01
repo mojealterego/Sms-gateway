@@ -31,6 +31,14 @@ SMS/SMPP, Android Gateway, SIP/RTP, XDP i runtime uprzywilejowany pozostają
 | eBPF/XDP/AF_XDP | privileged-host-required | wymagane Linux, CAP_NET_ADMIN i kompatybilny NIC |
 | aktywna transmisja, wstrzykiwanie, keylogging, credential capture, automatyczny pentest | not implemented | celowo wyłączone; L4 działa wyłącznie jako owner-only self-audit planner |
 
+## Kontrolowany tryb laboratoryjny
+
+`PURPLE_TEAM_LAB` jest dostępny przez `runtime/omega_x_engine/lab_mode.py`.
+Wymaga jawnego włączenia, listy zasobów właściciela i identyfikatora cyfrowego
+bliźniaka. Obsługuje syntetyczne input fixtures, fikcyjne canary tokens oraz
+symulowane injection w pamięci. Nie podłącza hooka klawiatury, nie czyta realnych
+poświadczeń, nie wysyła pakietów/radia i nie przyjmuje celu spoza allowlisty.
+
 ## API
 
 - `GET /v1/omega-x/capabilities` — jawna macierz możliwości;
