@@ -47,6 +47,8 @@ from .virtual_phone import (
     transition_call,
     VirtualPhoneError,
 )
+from .sip_routing import SipRouteRecord, SipRoutingRequest, SipRoutingUseCase, SipRouteError
+from .pqc_policy import list_crypto_capabilities
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
 from .schemas import (ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewayDeviceStatusRequest,GatewaySimOut,GatewaySimPricingRequest,GatewaySimStatusRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
@@ -524,6 +526,62 @@ async def transition_virtual_call(call_id: str, payload: dict, tenant: str = Dep
         return {"call_id": call_id, "state": next_state.value}
     except VirtualPhoneError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/v1/sip/route")
+async def route_sip_session(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
+    """Resolve an inbound/outbound SIP route with verified CLI ownership."""
+    try:
+        request = SipRoutingRequest(
+            caller=str(payload.get("caller", "")),
+            callee_alias=str(payload.get("callee_alias", "")),
+            call_id=str(payload.get("call_id", "")),
+            direction=str(payload.get("direction", "INBOUND")),
+            desired_outbound_cli=(str(payload["desired_outbound_cli"]) if payload.get("desired_outbound_cli") else None),
+        )
+        result = await db.execute(text("""
+            SELECT alias_pattern,e164_number,target_uri,tenant_id,status,verified_at,
+                   capabilities, '{}'::jsonb AS metadata_config
+            FROM virtual_numbers
+            WHERE tenant_id=CAST(:tenant AS uuid) AND status='ACTIVE'
+        """), {"tenant": tenant})
+        records: dict[str, SipRouteRecord] = {}
+        for row in result.mappings().all():
+            record = SipRouteRecord(
+                alias=str(row["alias_pattern"]),
+                e164_number=row["e164_number"],
+                target_uri=str(row["target_uri"] or ""),
+                owner_id=tenant,
+                verified=row["verified_at"] is not None,
+                metadata_config=dict(row["metadata_config"] or {}),
+            )
+            records[record.alias] = record
+            if record.e164_number:
+                records[record.e164_number] = record
+        dno_result = await db.execute(text("SELECT e164_number FROM dno_numbers WHERE active=TRUE"))
+        dno_numbers = {str(row[0]) for row in dno_result.all()}
+        for key, record in list(records.items()):
+            if record.e164_number in dno_numbers:
+                records[key] = SipRouteRecord(**{**record.__dict__, "dno_protected": True})
+
+        class Repository:
+            def resolve(self, identifier):
+                return records.get(identifier) or records.get(identifier.strip())
+
+            def owned_cli(self, owner_id, identifier):
+                row = self.resolve(identifier)
+                return row if row and row.owner_id == owner_id else None
+
+        response = SipRoutingUseCase(Repository()).execute(request)
+        return response.__dict__
+    except SipRouteError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/v1/security/crypto-capabilities")
+async def crypto_capabilities(tenant: str = Depends(require_api_key)):
+    del tenant
+    return {"capabilities": [item.__dict__ for item in list_crypto_capabilities()]}
 
 
 @app.get("/v1/runtime/privileged")
