@@ -8,6 +8,15 @@
     {"id": "L3_GRAPH_SEC", "implementation": "runtime.omega_x_engine.pipeline + backend.app.omega_x_engine", "mode": "active-defensive"},
     {"id": "L4_APEX_SELF_AUDIT", "implementation": "runtime.omega_x_engine.self_audit", "mode": "owner-assets-only"}
   ],
+  "addons": {
+    "zero_copy_metadata_ring": "runtime.omega_x_engine.addons.ZeroCopyMetadataRing",
+    "phy_features": "runtime.omega_x_engine.addons.PhyFeatureAddon",
+    "robust_navigation_fusion": "runtime.omega_x_engine.addons.NavigationFusionAddon",
+    "temporal_graph": "runtime.omega_x_engine.addons.TemporalGraphAddon",
+    "hidden_traffic_metadata_triage": "runtime.omega_x_engine.addons.HiddenTrafficMetadataAddon",
+    "pqc_readiness": "runtime.omega_x_engine.addons.PqcReadinessAddon",
+    "bts_cyber_range": "runtime.omega_x_engine.addons.BtsCyberRangeAddon"
+  },
   "lab_mode": {"name": "PURPLE_TEAM_LAB", "synthetic_only": true, "owner_allowlist_required": true, "digital_twin_only": true},
   "disabled_by_policy": ["external-targeting", "real-credential-capture", "real-keylogging", "raw-capture", "radio-injection", "automatic-exploitation"],
   "physical_requirements": ["approved SDR driver", "Linux kernel", "CAP_NET_ADMIN", "compatible NIC for XDP"],
