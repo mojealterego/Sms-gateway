@@ -8,7 +8,8 @@
     {"id": "L3_GRAPH_SEC", "implementation": "runtime.omega_x_engine.pipeline + backend.app.omega_x_engine", "mode": "active-defensive"},
     {"id": "L4_APEX_SELF_AUDIT", "implementation": "runtime.omega_x_engine.self_audit", "mode": "owner-assets-only"}
   ],
-  "disabled_by_policy": ["external-targeting", "credential-injection", "keylogging", "raw-capture", "radio-injection", "automatic-exploitation"],
+  "lab_mode": {"name": "PURPLE_TEAM_LAB", "synthetic_only": true, "owner_allowlist_required": true, "digital_twin_only": true},
+  "disabled_by_policy": ["external-targeting", "real-credential-capture", "real-keylogging", "raw-capture", "radio-injection", "automatic-exploitation"],
   "physical_requirements": ["approved SDR driver", "Linux kernel", "CAP_NET_ADMIN", "compatible NIC for XDP"],
   "verification": {"synthetic_sil": true, "physical_hil": false}
 }
