@@ -12,6 +12,7 @@ Własny rootless odpowiednik Docker Engine/Compose dla lokalnego uruchamiania Sm
 - `omega_sdr.py` — receive-only kontrakt SDR z deterministycznym backendem SIL i wykrywaniem węzłów urządzeń bez transmisji;
 - `omega_kernel_driver.py` — read-only probe sterownika Linux oraz capability-gated plan XDP; nie ładuje modułów i nie wykonuje shella.
 - `omega_x_engine/` — wykonywalny pipeline OMEGA-X L0→L4: kontrakty, fuzja, grafowa detekcja i owner-only self-audit.
+- `omega_x_engine/addons.py` — dodatki PDF: bounded metadata ring, PHY features, robust GEO, temporal graph, overlay triage, PQC readiness i BTS digital twin.
 
 ## Użycie
 
@@ -66,6 +67,10 @@ cycle = OmegaXEngine().process([
 Warstwa L4 przyjmuje wyłącznie zasoby zarejestrowane przez właściciela i generuje
 plany obserwacji/walidacji. Nie skanuje celów zewnętrznych, nie wykonuje exploitów
 i nie stosuje automatycznej remediacji sieciowej.
+
+Pakiet dodatków działa jako metadata-only: `hidden_traffic` nie deszyfruje ani nie
+identyfikuje użytkowników, `pqc` raportuje gotowość bez udawania dostawcy PQC,
+a `bts` tworzy wyłącznie plan testu w cyfrowym bliźniaku.
 
 ### PURPLE_TEAM_LAB
 
