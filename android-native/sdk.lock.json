@@ -3,7 +3,7 @@
   "api_level": 37,
   "build_tools": "35.0.0",
   "components": [
-    {"package": "platforms;android-37", "version": "37", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "required": true},
-    {"package": "build-tools;35.0.0", "version": "35.0.0", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "required": true}
+    {"package": "platforms;android-37.2", "version": "37.2", "sha256": "17af98ec1427a1fed9ea278184aba71e53b87eca103655602f9fc64ef11ea4d3", "required": true},
+    {"package": "build-tools;35.0.0", "version": "35.0.0", "sha256": "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88", "required": true}
   ]
 }
