@@ -1,0 +1,49 @@
+{
+  "schema": "omega-toolchain-artifacts-v1",
+  "artifacts": [
+    {
+      "name": "gradle-8.13-bin.zip",
+      "url": "https://services.gradle.org/distributions/gradle-8.13-bin.zip",
+      "sha256": "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78",
+      "size": 136947128
+    },
+    {
+      "name": "commandlinetools-linux-13114758_latest.zip",
+      "url": "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip",
+      "sha256": "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee",
+      "size": 164760899
+    },
+    {
+      "name": "platform-37.2_r02.zip",
+      "url": "https://dl.google.com/android/repository/platform-37.2_r02.zip",
+      "sha256": "17af98ec1427a1fed9ea278184aba71e53b87eca103655602f9fc64ef11ea4d3",
+      "size": 68094624,
+      "official_sha1": "d52b3062af96f7c4dfdca5a479cd1db33ae83762"
+    },
+    {
+      "name": "build-tools_r35_linux.zip",
+      "url": "https://dl.google.com/android/repository/build-tools_r35_linux.zip",
+      "sha256": "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88",
+      "size": 61958799,
+      "official_sha1": "2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc"
+    },
+    {
+      "name": "gradle-8.13.2.jar",
+      "url": "https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/8.13.2/gradle-8.13.2.jar",
+      "sha256": "e494f7ce75ca6c1abff301d4a70b18fdd3d6af855875f4f85082bb7608f041de",
+      "size": 13116808
+    },
+    {
+      "name": "gradle-8.13.2.pom",
+      "url": "https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/8.13.2/gradle-8.13.2.pom",
+      "sha256": "fc7edba93c5b91ce7267fa7bfdc1fa49422efc633ac279a363e02eb0fd29bcad",
+      "size": 11773
+    },
+    {
+      "name": "kotlin-gradle-plugin-2.2.21.jar",
+      "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.2.21/kotlin-gradle-plugin-2.2.21.jar",
+      "sha256": "166ba87b0f754b2766fd8033a6a741248411ac81a87dd97fbff56fe61401e100",
+      "size": 23872224
+    }
+  ]
+}
