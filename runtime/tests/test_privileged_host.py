@@ -33,6 +33,8 @@ def test_signed_probe_is_allowed_and_reports_capabilities():
     response = host.process(envelope(host, "probe", {}))
     assert response["ok"] is True
     assert "network" in response["result"]
+    assert "net_admin" in response["result"]
+    assert "xdp" in response["result"]
 
 
 def test_invalid_signature_is_rejected():
