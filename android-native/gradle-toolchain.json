@@ -3,6 +3,6 @@
   "java_major": 17,
   "android_gradle_plugin": "8.13.2",
   "kotlin_version": "2.2.21",
-  "wrapper_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "wrapper_sha256": "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78",
   "allowed_tasks": ["assembleDebug", "test", "lint", "check"]
 }
