@@ -57,11 +57,61 @@ def decode_pdu(data: bytes) -> Pdu:
 def bind_transceiver(system_id: str, password: str, sequence: int = 1) -> Pdu:
     if not 1 <= len(password.encode("ascii")) <= 8:
         raise SmppError("wire password must be 1..8 ASCII octets")
-    return Pdu(Command.BIND_TRANSCEIVER, 0, sequence, c_octet(system_id, max_bytes=16) + c_octet(password, max_bytes=8) + b"\x00" * 4)
+    # system_type, interface_version, addr_ton, addr_npi, address_range
+    return Pdu(Command.BIND_TRANSCEIVER, 0, sequence, c_octet(system_id, max_bytes=16) + c_octet(password, max_bytes=8) + b"\x00\x34\x00\x00\x00")
 
 
 def submit_sm(source: str, destination: str, text: str, sequence: int = 1) -> Pdu:
     if not source or not destination or not text or len(text) > 1600:
         raise SmppError("invalid submit_sm values")
-    body = c_octet("") * 3 + c_octet(source, max_bytes=21) + c_octet(destination, max_bytes=21) + b"\x00" * 3 + c_octet(text, max_bytes=1600)
+    encoded = text.encode("utf-8")
+    if len(encoded) > 254:
+        raise SmppError("short_message must fit one SMPP PDU; use UDH segmentation for longer text")
+    body = (
+        c_octet("")  # service_type
+        + b"\x01\x01" + c_octet(source, max_bytes=21)  # TON/NPI + source_addr
+        + b"\x01\x01" + c_octet(destination, max_bytes=21)  # TON/NPI + destination_addr
+        + b"\x00\x00\x00" + c_octet("") + c_octet("")  # esm/protocol/priority + schedule/validity
+        + b"\x01\x00\x00\x00"  # registered_delivery, replace, data_coding, sm_default_msg_id
+        + bytes([len(encoded)]) + encoded
+    )
     return Pdu(Command.SUBMIT_SM, 0, sequence, body)
+
+
+def _read_c_octet(body: bytes, offset: int, maximum: int) -> tuple[str, int]:
+    end = body.find(b"\x00", offset)
+    if end < offset or end - offset > maximum:
+        raise SmppError("malformed SMPP C-Octet field")
+    try:
+        value = body[offset:end].decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise SmppError("SMPP C-Octet field is not ASCII") from exc
+    return value, end + 1
+
+
+def parse_submit_sm(pdu: Pdu) -> tuple[str, str, str]:
+    if pdu.command is not Command.SUBMIT_SM:
+        raise SmppError("PDU is not submit_sm")
+    body = pdu.body
+    offset = 0
+    _service, offset = _read_c_octet(body, offset, 6)
+    if len(body) < offset + 2:
+        raise SmppError("truncated submit_sm address flags")
+    offset += 2
+    source, offset = _read_c_octet(body, offset, 21)
+    if len(body) < offset + 2:
+        raise SmppError("truncated submit_sm destination flags")
+    offset += 2
+    destination, offset = _read_c_octet(body, offset, 21)
+    if len(body) < offset + 10:
+        raise SmppError("truncated submit_sm tail")
+    offset += 9  # esm, protocol, priority, schedule, validity, registered, replace, coding, default id
+    length = body[offset]
+    offset += 1
+    if length > len(body) - offset:
+        raise SmppError("short_message length exceeds PDU")
+    try:
+        text = body[offset:offset + length].decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SmppError("short_message is not valid UTF-8") from exc
+    return source, destination, text
