@@ -3,7 +3,7 @@ import pytest
 from runtime.omega_capabilities import CapabilityAuthority, OMEGA_CAP_NET_ADMIN
 from runtime.omega_net_admin import has_linux_cap_net_admin, probe_net_admin
 from runtime.omega_pstn import DeterministicPstnCarrier, PstnCallRequest, PstnState, OmegaPstnGateway
-from runtime.omega_smpp import Command, bind_transceiver, decode_pdu, submit_sm
+from runtime.omega_smpp import Command, bind_transceiver, decode_pdu, parse_submit_sm, submit_sm
 from runtime.omega_xdp import OmegaXdpPath
 
 
@@ -36,6 +36,8 @@ def test_smpp_v34_pdu_roundtrip_and_wire_password_limit():
     assert decoded.command is Command.BIND_TRANSCEIVER
     assert decoded.sequence == 7
     submit = submit_sm("+48123456789", "+48500100200", "hello")
-    assert decode_pdu(submit.encode()).command is Command.SUBMIT_SM
+    decoded_submit = decode_pdu(submit.encode())
+    assert decoded_submit.command is Command.SUBMIT_SM
+    assert parse_submit_sm(decoded_submit) == ("+48123456789", "+48500100200", "hello")
     with pytest.raises(Exception):
         bind_transceiver("esme", "too-long9")
