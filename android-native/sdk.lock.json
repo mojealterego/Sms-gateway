@@ -1,0 +1,9 @@
+{
+  "schema": "omega-android-sdk-v1",
+  "api_level": 37,
+  "build_tools": "35.0.0",
+  "components": [
+    {"package": "platforms;android-37", "version": "37", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "required": true},
+    {"package": "build-tools;35.0.0", "version": "35.0.0", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "required": true}
+  ]
+}
