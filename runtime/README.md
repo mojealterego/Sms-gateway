@@ -67,6 +67,14 @@ Warstwa L4 przyjmuje wyłącznie zasoby zarejestrowane przez właściciela i gen
 plany obserwacji/walidacji. Nie skanuje celów zewnętrznych, nie wykonuje exploitów
 i nie stosuje automatycznej remediacji sieciowej.
 
+### PURPLE_TEAM_LAB
+
+Kontrolowany tryb laboratoryjny włącza się jawnie przez `LabModeConfig(enabled=True)`
+z listą `owner_asset_ids`. Udostępnia wyłącznie syntetyczne canary tokens,
+syntetyczne sekwencje wejściowe oraz symulowane injection do pamięci cyfrowego
+bliźniaka. Każdy plan ma `external_targeting=false`, a wykonanie potwierdza brak
+dostępu do prawdziwej klawiatury, prawdziwych poświadczeń, sieci i radia.
+
 ## Własne odpowiedniki usług
 
 - `omega_postgres.py` — trwała baza transakcyjna SQLite-WAL z migracjami, `BEGIN IMMEDIATE`, foreign keys, busy timeout, claim/lease/fencing, outbox i backupem. To kompatybilny kontrakt lokalny, nie implementacja protokołu PostgreSQL wire.
