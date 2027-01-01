@@ -29,6 +29,8 @@ try:
     )
     from .omega_net_admin import probe_net_admin
     from .omega_xdp import probe_xdp
+    from .omega_sdr import sdr_capability_contract
+    from .omega_kernel_driver import probe_kernel_driver
 except ImportError:  # direct script execution
     from omega_isolation import CgroupV2Controller, IsolationError, probe_isolation
     from omega_capabilities import CapabilityAuthority, CapabilityError, OMEGA_CAP_NET_ADMIN
@@ -40,6 +42,8 @@ except ImportError:  # direct script execution
     )
     from omega_net_admin import probe_net_admin
     from omega_xdp import probe_xdp
+    from omega_sdr import sdr_capability_contract
+    from omega_kernel_driver import probe_kernel_driver
 
 
 class PrivilegedHostError(RuntimeError):
@@ -128,6 +132,8 @@ class PrivilegedHost:
                 "network": detect_kernel_network().__dict__,
                 "net_admin": probe_net_admin().__dict__,
                 "xdp": probe_xdp().__dict__,
+                "sdr": sdr_capability_contract(),
+                "kernel_driver": probe_kernel_driver().__dict__,
                 "uid": os.getuid(),
             }
         if request.operation == "plan_network":
