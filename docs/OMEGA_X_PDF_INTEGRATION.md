@@ -3,10 +3,22 @@
 Źródło: `Architektura Silnika AI Komunikacji (1).PDF`.
 
 Dokument został zmapowany na bezpieczny kontrakt OMEGA‑X w
-`backend/app/omega_x_engine.py`. Integracja obejmuje cztery warstwy opisane w
-PDF: akwizycję/metadata (L0), klasyfikację sygnału (L1), nawigację (L2) oraz
-grafową cyberobronę (L3). Istniejące profile SMS/SMPP, Android Gateway,
-SIP/RTP, XDP i runtime uprzywilejowany pozostają źródłami faktycznego stanu.
+`backend/app/omega_x_engine.py` oraz wykonywalny pipeline w
+`runtime/omega_x_engine/`. Integracja obejmuje warstwy opisane w PDF:
+akwizycję/metadata (L0), klasyfikację sygnału (L1), nawigację (L2), grafową
+cyberobronę (L3) i samoaudyt właścicielskich zasobów (L4). Istniejące profile
+SMS/SMPP, Android Gateway, SIP/RTP, XDP i runtime uprzywilejowany pozostają
+źródłami faktycznego stanu.
+
+## Zbudowana struktura silnika
+
+- `runtime/omega_x_engine/contracts.py` — kanoniczne kontrakty zdarzeń, warstw i digestów;
+- `runtime/omega_x_engine/pipeline.py` — wykonywalny pipeline L0→L4;
+- `runtime/omega_x_engine/self_audit.py` — owner-only planner bez zewnętrznego targetingu;
+- `runtime/omega_x_engine/manifest.json` — manifest implementacji i wymagań fizycznych;
+- `runtime/omega_sdr.py` — receive-only SDR/SIL;
+- `runtime/omega_kernel_driver.py` — probe sterownika Linux i plan XDP;
+- `runtime/omega_xdp.py` — capability-gated XDP/userspace path.
 
 ## Status wykonawczy
 
@@ -14,10 +26,10 @@ SIP/RTP, XDP i runtime uprzywilejowany pozostają źródłami faktycznego stanu.
 |---|---|---|
 | SMS/SMPP/RabbitMQ/PostgreSQL | active | istniejący gateway |
 | metadata i korelacja defensywna | active | alert-only, bez przechwytywania treści |
-| klasyfikacja sygnałów i fuzja nawigacji | simulator | wymagają zatwierdzonych danych wejściowych/modelu |
+| klasyfikacja sygnałów i fuzja nawigacji | simulator | pipeline SIL działa deterministycznie; modele/urządzenia fizyczne wymagają provisioningu |
 | SDR/optyka/DSP/zero-copy | driver-required/catalog-only | wymagany fizyczny sprzęt i sterownik |
 | eBPF/XDP/AF_XDP | privileged-host-required | wymagane Linux, CAP_NET_ADMIN i kompatybilny NIC |
-| aktywna transmisja, wstrzykiwanie, keylogging, credential capture | not implemented | celowo wyłączone |
+| aktywna transmisja, wstrzykiwanie, keylogging, credential capture, automatyczny pentest | not implemented | celowo wyłączone; L4 działa wyłącznie jako owner-only self-audit planner |
 
 ## API
 
