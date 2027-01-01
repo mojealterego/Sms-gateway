@@ -9,6 +9,8 @@
 | bridge/veth/netns | `runtime/omega_kernel_network.py` + `omega_net_admin.py` | capability-gated; apply tylko przez uprzywilejowany host |
 | XDP / AF_XDP | `runtime/omega_xdp.py` | PASS-SIM: probe hosta i bounded userspace fallback; brak fikcyjnego ładowania programu BPF |
 | native Android | `android-native/core/src/main/kotlin/.../VirtualPhoneCore.kt` | źródłowy Kotlin core: vanity generator i typed call state; APK/SDK nie są dostępne w tym środowisku |
+| Android SDK | `runtime/omega_android_sdk.py`, `android-native/sdk.lock.json` | własny manifest API 37/build-tools, exact SHA-256 i bezpieczny lokalny ZIP/TAR provisioner |
+| Gradle toolchain | `runtime/omega_gradle.py`, `android-native/gradle-toolchain.json` | exact Gradle/AGP/Kotlin/Java spec, allow-list zadań i reproducible source fingerprint |
 | SMPP v3.4 | `runtime/omega_smpp.py`, `scripts/omega-smpp` | PASS: PDU header, bind transceiver, submit_sm, command bounds i password limit |
 
 ## Granice produkcyjne
@@ -20,6 +22,8 @@ PSTN wymaga zakontraktowanego operatora i trunku SIP/SS7. `OmegaPstnGateway` nie
 XDP/AF_XDP wymaga interfejsu, BPF/AF_XDP oraz uprawnień hosta. Brak tych warunków wybiera kontrolowany userspace path, a nie deklaruje fałszywego kernel bypass.
 
 Kotlin core jest przygotowany do połączenia z `CallsManager`, FCM i Jetpack Compose. Ponieważ checkout nie zawiera Android SDK/Gradle toolchain, nie oznaczam APK jako zbudowanego.
+
+Manifesty SDK i Gradle są kontraktami dokładnych wersji. Zera SHA-256 oznaczają brak pobranego artefaktu, a nie fikcyjną weryfikację; provisioner odrzuca każdy lokalny pakiet bez zgodnego digestu.
 
 ## Dowód
 
