@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
 from .contracts import EngineCycle, EngineInputError, Layer, LayerResult, digest, normalize_event
+from .lab_mode import LabModeConfig, PurpleTeamLab
 from .self_audit import OwnedAsset, SelfAuditPlanner
 
 
@@ -16,6 +17,7 @@ class EngineConfig:
     max_events_per_cycle: int = 1024
     owner_assets: tuple[OwnedAsset, ...] = ()
     allow_active_network_mutation: bool = False
+    lab_mode: LabModeConfig | None = None
 
 
 class OmegaXEngine:
@@ -28,6 +30,7 @@ class OmegaXEngine:
         self.audit = SelfAuditPlanner()
         for asset in self.config.owner_assets:
             self.audit.register_asset(asset)
+        self.lab = PurpleTeamLab(self.config.lab_mode) if self.config.lab_mode is not None else None
 
     def process(self, events: Iterable[Mapping[str, Any]]) -> EngineCycle:
         raw = list(events)
@@ -88,7 +91,10 @@ class OmegaXEngine:
 
     def _l4_self_audit(self) -> LayerResult:
         plans = self.audit.plan_all()
-        return self._result(Layer.L4, "self-audit-ready", [{"plans": plans, "external_targeting": False, "auto_exploitation": False, "auto_remediation": False}])
+        evidence: dict[str, Any] = {"plans": plans, "external_targeting": False, "auto_exploitation": False, "auto_remediation": False}
+        if self.lab is not None:
+            evidence["lab_mode"] = self.lab.describe()
+        return self._result(Layer.L4, "self-audit-ready", [evidence])
 
     def capabilities(self) -> dict[str, Any]:
         return {
@@ -98,5 +104,6 @@ class OmegaXEngine:
             "self_audit_scope": "owner-registered-digital-twin-only",
             "external_targeting": False,
             "active_network_mutation": False,
+            "purple_team_lab": self.lab.describe() if self.lab is not None else {"enabled": False},
             "generated_at": int(time.time()),
         }
