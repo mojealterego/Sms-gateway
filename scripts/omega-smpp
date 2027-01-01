@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+from runtime.omega_smpp import *
+
+if __name__ == "__main__":
+    print("omega-smpp: SMPP v3.4 codec library; use the omega-kannel transceiver for TCP service")
