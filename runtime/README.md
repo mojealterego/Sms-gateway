@@ -9,6 +9,8 @@ Własny rootless odpowiednik Docker Engine/Compose dla lokalnego uruchamiania Sm
 - `omega_engine.py` — lifecycle procesów, logi, status, healthcheck, izolacja user namespace i limity cgroups;
 - `omega_isolation.py` — wykrywanie user/mount/PID/network namespaces oraz cgroup v2;
 - `omega_compose.py` — orkiestracja usług i zależności.
+- `omega_sdr.py` — receive-only kontrakt SDR z deterministycznym backendem SIL i wykrywaniem węzłów urządzeń bez transmisji;
+- `omega_kernel_driver.py` — read-only probe sterownika Linux oraz capability-gated plan XDP; nie ładuje modułów i nie wykonuje shella.
 
 ## Użycie
 
@@ -40,6 +42,15 @@ Issue a short-lived token on the privileged host:
     python -m runtime.omega_capability_cli --secret-file /etc/omega/sms-gateway.capability.secret --subject executor-1 --resource network --ttl 300 > /tmp/omega-net.cap
 
 Pass the token to `PrivilegedExecutor(capability_token=...)`. Direct netlink access remains blocked for unprivileged processes; the Unix-socket host agent is the only mutation path.
+
+## SDR i sterownik kernela
+
+`SyntheticSdr` daje deterministyczne obserwacje do SIL/HIL bez sprzętu. `probe_sdr()`
+wyłącznie wykrywa nazwane węzły `/dev` i zawsze raportuje `transmit_enabled=false`.
+`probe_kernel_driver()` sprawdza widoczność interfejsu, nazwę sterownika, `bpftool`,
+`iproute2` i rzeczywisty bit `CAP_NET_ADMIN`. `KernelDriverContract.plan_xdp()`
+tworzy tylko audytowalny plan receive-only; jego wykonanie nadal należy do
+uprzywilejowanego hosta po autoryzacji.
 
 ## Własne odpowiedniki usług
 
