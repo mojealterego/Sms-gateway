@@ -14,6 +14,7 @@ import random
 import secrets
 import time
 import uuid
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -99,6 +100,39 @@ def vanity_score(e164: str) -> int:
     if re.search(r"(\d)\1{3,}", number):
         score += 20
     return min(score, 100)
+
+
+KEYPAD_MAP = {
+    **dict.fromkeys("ABC", "2"), **dict.fromkeys("DEF", "3"),
+    **dict.fromkeys("GHI", "4"), **dict.fromkeys("JKL", "5"),
+    **dict.fromkeys("MNO", "6"), **dict.fromkeys("PQRS", "7"),
+    **dict.fromkeys("TUV", "8"), **dict.fromkeys("WXYZ", "9"),
+}
+
+
+def translate_alpha_vanity(value: str) -> str:
+    """Translate a keypad vanity number without inventing a carrier route."""
+    cleaned = re.sub(r"[^A-Za-z0-9]", "", value).upper()
+    if len(cleaned) < 10:
+        raise VirtualPhoneError("vanity number must contain at least 10 alphanumeric characters")
+    return "".join(KEYPAD_MAP.get(char, char) for char in cleaned)
+
+
+def vanity_evaluation(value: str) -> dict[str, Any]:
+    cleaned = re.sub(r"[^0-9]", "", value)
+    if len(cleaned) < 8:
+        raise VirtualPhoneError("number must contain at least 8 digits")
+    counts = {digit: cleaned.count(digit) for digit in set(cleaned)}
+    entropy = -sum((count / len(cleaned)) * math.log2(count / len(cleaned)) for count in counts.values())
+    if re.search(r"(\d)\1{5,}$", cleaned) or re.search(r"(?:0123|1234|2345|3456|4567|5678|6789|9876|8765|7654|6543|5432|4321)\d*$", cleaned):
+        tier, score = "PLATINUM", 100
+    elif re.search(r"(\d{3})(\d{3})\2$|(?:(\d{2})\3{3})$|\d(\d)\4{3}", cleaned):
+        tier, score = "GOLD", 80
+    elif len(counts) <= 3:
+        tier, score = "SILVER", 50
+    else:
+        tier, score = "STANDARD", 0
+    return {"number": cleaned, "e164": f"+{cleaned}", "tier": tier, "score": score, "unique_digits": len(counts), "shannon_entropy": round(entropy, 8)}
 
 
 def classify_tier(score: int) -> NumberTier:
