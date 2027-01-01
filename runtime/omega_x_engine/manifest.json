@@ -1,0 +1,14 @@
+{
+  "engine": "OMEGA-X",
+  "version": "0.2.0",
+  "layers": [
+    {"id": "L0_HAL_INGEST", "implementation": "runtime.omega_sdr + runtime.omega_xdp", "mode": "metadata-first"},
+    {"id": "L1_PHY_CORE", "implementation": "runtime.omega_x_engine.pipeline", "mode": "deterministic-simulation"},
+    {"id": "L2_GEO_CORE", "implementation": "runtime.omega_x_engine.pipeline", "mode": "deterministic-fusion"},
+    {"id": "L3_GRAPH_SEC", "implementation": "runtime.omega_x_engine.pipeline + backend.app.omega_x_engine", "mode": "active-defensive"},
+    {"id": "L4_APEX_SELF_AUDIT", "implementation": "runtime.omega_x_engine.self_audit", "mode": "owner-assets-only"}
+  ],
+  "disabled_by_policy": ["external-targeting", "credential-injection", "keylogging", "raw-capture", "radio-injection", "automatic-exploitation"],
+  "physical_requirements": ["approved SDR driver", "Linux kernel", "CAP_NET_ADMIN", "compatible NIC for XDP"],
+  "verification": {"synthetic_sil": true, "physical_hil": false}
+}
