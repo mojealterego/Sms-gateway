@@ -20,6 +20,7 @@ from .config import reveal_secret,settings
 from .communication_catalog import PROFILES, IntegrationMode, get_profile, list_profiles, validate_profile_request
 from .communication_emulators import local_communication_emulator
 from .security_intelligence import classify_signals, list_threat_classes
+from .omega_x_engine import OmegaXInputError, correlate_observations, list_capabilities, sanitize_observation
 from .android_gateway import ANDROID_WEBHOOK_EVENTS
 from .android_webhook_payload import normalize_android_failure_reason
 from .android_webhook_receiver import AndroidWebhookError,android_webhook_receiver
@@ -299,6 +300,32 @@ async def classify_communication_signals(payload: dict, tenant: str = Depends(re
     if not isinstance(signals, list) or len(signals) > 100:
         raise HTTPException(422, "signals must be a list with at most 100 entries")
     return {"matches": classify_signals(signals), "defensive_only": True}
+
+
+@app.get("/v1/omega-x/capabilities")
+async def omega_x_capabilities(tenant: str = Depends(require_api_key)):
+    del tenant
+    return {"engine": "OMEGA-X", "capabilities": list_capabilities(), "defensive_only": True}
+
+
+@app.post("/v1/omega-x/observations")
+async def omega_x_observation(payload: dict, tenant: str = Depends(require_api_key)):
+    del tenant
+    try:
+        observation = sanitize_observation(payload)
+    except OmegaXInputError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"accepted": True, "observation": observation, "mode": "metadata-only", "defensive_only": True}
+
+
+@app.post("/v1/omega-x/correlate")
+async def omega_x_correlate(payload: dict, tenant: str = Depends(require_api_key)):
+    del tenant
+    observations = payload.get("observations", [])
+    try:
+        return correlate_observations(observations)
+    except OmegaXInputError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/v1/communication/emulate")
