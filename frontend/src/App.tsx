@@ -26,8 +26,9 @@ import {
   normalizeRecipientForThread,
   stripPolishDiacritics,
 } from "./appUtils";
+import { generateVirtualNumbers, type NumberTier, type VirtualNumber } from "./gowmX";
 
-type Tab = "sms" | "pool" | "voice";
+type Tab = "sms" | "pool" | "voice" | "gowm";
 type UiState = "Idle" | "Loading" | "Success" | "Empty" | "Error";
 type WebSocketState = "OFFLINE" | "CONNECTING" | "CONNECTED" | "RETRYING";
 
@@ -251,6 +252,10 @@ export default function App() {
   const [incomingCaller, setIncomingCaller] = useState("");
   const [isMuted, setIsMuted] = useState(false);
   const [phoneActionState, setPhoneActionState] = useState<UiState>("Idle");
+  const [gowmTier, setGowmTier] = useState<NumberTier>("PLATINUM");
+  const [gowmPrefix, setGowmPrefix] = useState("+48 500");
+  const [gowmNumbers, setGowmNumbers] = useState<VirtualNumber[]>(() => generateVirtualNumbers("+48 500", "PLATINUM", 6));
+  const [gowmCli, setGowmCli] = useState("");
 
   const displayedSmsPurpose =
     pendingSmsSubmission?.payload?.purpose ??
@@ -1095,6 +1100,33 @@ export default function App() {
   const hasPendingCall = phoneState === "CALLING";
   const isPhoneBusy = phoneState === "CALLING" || phoneState === "RINGING" || phoneState === "IN_CALL";
 
+  async function handleGowmGenerate(): Promise<void> {
+    setNotice("");
+    try {
+      if (apiKey) {
+        const remote = await api.generateVirtualNumbers(gowmPrefix, 8);
+        setGowmNumbers(remote.numbers.map((item, index) => ({
+          id: "api_" + item.e164,
+          alias: item.alias,
+          countryCode: item.e164.slice(1, 3),
+          e164Number: item.e164,
+          tier: item.tier === "PLATINUM" ? "PLATINUM" : item.tier === "GOLD" ? "GOLD" : "STANDARD",
+          score: item.score,
+          isActive: index === 0,
+        })));
+        setNotice(remote.operator_verified
+          ? "Kandydaci pochodzą z backendu; aktywacja nadal wymaga potwierdzenia własności operatora."
+          : "Backend zwrócił kandydatów niezweryfikowanych — nie są jeszcze numerami produkcyjnymi.");
+        return;
+      }
+      setGowmNumbers(generateVirtualNumbers(gowmPrefix, gowmTier, 8));
+      setNotice("Wygenerowano lokalną pulę symulacyjną. Bez klucza API nie następuje rezerwacja numerów.");
+    } catch (error) {
+      setGowmNumbers(generateVirtualNumbers(gowmPrefix, gowmTier, 8));
+      setNotice("API generatora niedostępne; pokazano deterministyczną pulę lokalną. " + getErrorMessage(error));
+    }
+  }
+
   return (
     <main className="layout">
       <audio ref={audioRef} autoPlay aria-label="Dźwięk połączenia" />
@@ -1115,6 +1147,9 @@ export default function App() {
           </button>
           <button type="button" className={tab === "voice" ? "primary" : ""} onClick={() => setTab("voice")}>
             Softphone &amp; CDR ({phoneState})
+          </button>
+          <button type="button" className={tab === "gowm" ? "primary" : ""} onClick={() => setTab("gowm")}>
+            GOWM-X / Virtual Phone
           </button>
         </nav>
       </header>
@@ -1162,6 +1197,36 @@ export default function App() {
         <section className="card notice">
           <h2>Wymagane uwierzytelnienie</h2>
           <p>Wprowadź klucz API operatora, aby pobierać wątki, numery, CDR i używać WebSocket.</p>
+        </section>
+      )}
+
+      {tab === "gowm" && (
+        <section className="gowm-panel" aria-label="GOWM-X Virtual Phone">
+          <div className="gowm-heading">
+            <div>
+              <span className="gowm-eyebrow">GLOBAL OMNI-VIRTUAL VOICE &amp; MESSAGING ENGINE</span>
+              <h2>Imperial Obsidian &amp; Gold · Virtual Phone</h2>
+              <p>Generator vanity, wybór CLI, routing SIP, SMSC/SMPP i reverse-alias są spięte z istniejącą aplikacją Gateway.</p>
+            </div>
+            <span className="gowm-status">ROOTLESS / SAFE BOUNDARY</span>
+          </div>
+          <div className="gowm-controls">
+            <label>Prefiks / baza numeru<input value={gowmPrefix} onChange={(event) => setGowmPrefix(event.target.value)} /></label>
+            <label>Klasa<select value={gowmTier} onChange={(event) => setGowmTier(event.target.value as NumberTier)}>{["PLATINUM", "GOLD", "SILVER", "STANDARD"].map((tier) => <option key={tier}>{tier}</option>)}</select></label>
+            <button type="button" className="gowm-action" onClick={() => void handleGowmGenerate()}>Generuj pulę</button>
+          </div>
+          <div className="gowm-grid">
+            {gowmNumbers.map((number) => (
+              <article className={"gowm-number" + (number.e164Number === gowmCli ? " selected" : "")} key={number.id}>
+                <div><strong>{number.e164Number}</strong><span>{number.alias}</span></div>
+                <div className="gowm-meta"><b>{number.tier}</b> · score {number.score}</div>
+                <button type="button" onClick={() => { setGowmCli(number.e164Number); setNotice("CLI ustawiony lokalnie: " + number.e164Number + ". Rzeczywiste użycie wymaga zweryfikowanego numeru operatora."); }}>Ustaw CLI</button>
+              </article>
+            ))}
+          </div>
+          <div className="gowm-boundaries">
+            <span>✓ SIP routing / proxy policy</span><span>✓ SMPP v3.4 boundary</span><span>✓ RTP/SRTP replay guard</span><span>✓ DTMF masking</span><span>CATALOG-ONLY: PQC, XDP, operator PSTN</span>
+          </div>
         </section>
       )}
 
