@@ -645,6 +645,20 @@ export class ApiClient {
     });
   }
 
+  generateAdvancedVanityNumbers(prefix = "+48", tier: "PLATINUM" | "GOLD" | "SILVER" | "STANDARD" = "STANDARD", count = 10): Promise<{ numbers: Array<Record<string, unknown>>; ownership_status: string }> {
+    return this.request<{ numbers: Array<Record<string, unknown>>; ownership_status: string }>("/v1/virtual-phone/vanity/generate", {
+      method: "POST",
+      body: this.jsonBody({ prefix, tier, count }),
+    });
+  }
+
+  resolveEnumRoute(e164: string, domain = "gowm-x.internal"): Promise<{ e164: string; sip_uri: string; public_dns_lookup: boolean }> {
+    return this.request<{ e164: string; sip_uri: string; public_dns_lookup: boolean }>("/v1/voice/enum/resolve", {
+      method: "POST",
+      body: this.jsonBody({ e164, domain }),
+    });
+  }
+
   validateVirtualCli(cli: string, attestation = "A"): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>("/v1/virtual-phone/cli/validate", {
       method: "POST",
