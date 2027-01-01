@@ -48,7 +48,7 @@ from .virtual_phone import (
     transition_call,
     VirtualPhoneError,
 )
-from .sip_routing import SipRouteRecord, SipRoutingRequest, SipRoutingUseCase, SipRouteError
+from .sip_routing import SipRouteRecord, SipRoutingRequest, SipRoutingUseCase, SipRouteError\nfrom .virtual_phone_advanced import VanityNumberEngine, VanityTier, resolve_enum_route
 from .pqc_policy import list_crypto_capabilities
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
@@ -371,6 +371,18 @@ async def generate_virtual_numbers(payload: dict, tenant: str = Depends(require_
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.post("/v1/virtual-phone/vanity/generate")
+async def generate_advanced_vanity_numbers(payload: dict, tenant: str = Depends(require_api_key)):
+    del tenant
+    try:
+        target = VanityTier(str(payload.get("tier", VanityTier.STANDARD.value)).upper())
+        count = int(payload.get("count", 10))
+        candidates = VanityNumberEngine().generate(str(payload.get("prefix", "+48")), target=target, count=count)
+        return {"numbers": [candidate.__dict__ for candidate in candidates], "ownership_status": "CANDIDATE_UNVERIFIED"}
+    except (ValueError, VirtualPhoneError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.post("/v1/virtual-phone/cli/validate")
 async def validate_virtual_cli(payload: dict, tenant: str = Depends(require_api_key), db: AsyncSession = Depends(get_db)):
     try:
@@ -602,6 +614,15 @@ async def route_sip_session(payload: dict, tenant: str = Depends(require_api_key
         response = SipRoutingUseCase(Repository()).execute(request)
         return response.__dict__
     except SipRouteError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/v1/voice/enum/resolve")
+async def resolve_enum_endpoint(payload: dict, tenant: str = Depends(require_api_key)):
+    del tenant
+    try:
+        return {"e164": str(payload.get("e164", "")), "sip_uri": resolve_enum_route(str(payload.get("e164", "")), domain=str(payload.get("domain", "gowm-x.internal"))), "public_dns_lookup": False}
+    except (ValueError, VirtualPhoneError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
