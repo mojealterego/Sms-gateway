@@ -89,6 +89,12 @@ class Settings(BaseSettings):
     android_gateway_health_interval_seconds: int = Field(default=45, ge=10, le=600)
     android_gateway_http_timeout_seconds: float = Field(default=8.0, gt=0, le=30)
 
+    # AI provider credentials and local GGUF storage. Provider keys are never
+    # accepted from Vite or persisted without authenticated encryption.
+    ai_credentials_encryption_key: SecretStr = SecretStr("")
+    ai_model_storage_root: str = "/var/lib/sms-gateway/models"
+    ai_model_max_bytes: int = Field(default=20_000_000_000, ge=1_000_000, le=100_000_000_000)
+
     # Optional signed privileged host adapter. Disabled by default; the backend remains unprivileged.
     omega_runtime_enabled: bool = False
     omega_privileged_socket: str = "/run/omega/sms-gateway.sock"
