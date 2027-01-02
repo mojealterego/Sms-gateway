@@ -313,6 +313,27 @@ class AIAgentPlanRequest(APIModel):
     dry_run: bool = True
 
 
+class AIChatRequest(APIModel):
+    task: str = Field(default="general", min_length=1, max_length=64)
+    model_id: UUID | None = None
+    messages: list[dict[str, str]] = Field(min_length=1, max_length=64)
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    max_tokens: int = Field(default=512, ge=1, le=8192)
+
+    @field_validator("messages")
+    @classmethod
+    def validate_messages(cls, value: list[dict[str, str]]) -> list[dict[str, str]]:
+        allowed = {"system", "user", "assistant"}
+        total = 0
+        for item in value:
+            if set(item) != {"role", "content"} or item["role"] not in allowed or not item["content"].strip() or len(item["content"]) > 32_000:
+                raise ValueError("messages must contain only role/content with bounded text")
+            total += len(item["content"])
+        if total > 128_000:
+            raise ValueError("messages exceed the total input limit")
+        return value
+
+
 class VoiceCallRequest(APIModel):
     from_number_id: UUID
     to: str
