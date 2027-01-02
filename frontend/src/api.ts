@@ -15,6 +15,36 @@ export type PoolStrategy = "sticky" | "pinned_number_id" | "round_robin";
 export type NumberStatus = "ACTIVE" | "QUARANTINE" | "DISABLED";
 export type SmsEncoding = "GSM7" | "UCS2";
 
+export interface AIProvider {
+  id: string;
+  provider_key: string;
+  display_name: string;
+  base_url: string;
+  source_repository: string | null;
+  capabilities: string[];
+  key_fingerprint: string;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface GGUFModel {
+  id: string;
+  provider_id: string | null;
+  model_id: string;
+  repo_id: string;
+  filename: string;
+  revision: string;
+  format: "GGUF";
+  tasks: string[];
+  priority: number;
+  expected_sha256: string | null;
+  actual_sha256: string | null;
+  size_bytes: number | null;
+  status: "CATALOG" | "DOWNLOADING" | "READY" | "FAILED";
+  local_path: string | null;
+  created_at: string;
+}
+
 export interface SendSmsResponse {
   message_id: string;
   thread_id: string;
@@ -709,6 +739,30 @@ export class ApiClient {
   listCommunicationProfiles(mode?: CommunicationProfile["mode"]): Promise<{ profiles: CommunicationProfile[] }> {
     const query = mode ? "?mode=" + encodeURIComponent(mode) : "";
     return this.request<{ profiles: CommunicationProfile[] }>("/v1/communication/profiles" + query);
+  }
+
+  listAIProviders(): Promise<AIProvider[]> {
+    return this.request<AIProvider[]>("/v1/ai/providers");
+  }
+
+  createAIProvider(payload: { provider_key: string; display_name: string; base_url: string; api_key: string; source_repository?: string; capabilities?: string[] }): Promise<AIProvider> {
+    return this.request<AIProvider>("/v1/ai/providers", { method: "POST", body: this.jsonBody(payload) });
+  }
+
+  listAIModels(): Promise<GGUFModel[]> {
+    return this.request<GGUFModel[]>("/v1/ai/models");
+  }
+
+  registerGGUFModel(payload: { provider_id?: string | null; model_id: string; repo_id: string; filename: string; revision?: string; tasks?: string[]; priority?: number; expected_sha256?: string | null }): Promise<GGUFModel> {
+    return this.request<GGUFModel>("/v1/ai/models", { method: "POST", body: this.jsonBody(payload) });
+  }
+
+  downloadGGUFModel(modelId: string): Promise<GGUFModel> {
+    return this.request<GGUFModel>("/v1/ai/models/" + encodeURIComponent(modelId) + "/download", { method: "POST" });
+  }
+
+  routeAI(task: string): Promise<{ route: GGUFModel; dispatchable: boolean; reason: string }> {
+    return this.request<{ route: GGUFModel; dispatchable: boolean; reason: string }>("/v1/ai/route", { method: "POST", body: this.jsonBody({ task, required_format: "GGUF" }) });
   }
 
   createWebSocket(): WebSocket {
