@@ -9,6 +9,8 @@ import {
 import {
   ApiClient,
   ApiClientError,
+  type AIProvider,
+  type GGUFModel,
   type NumberCapabilities,
   type PoolNumber,
   type SmsMessageItem,
@@ -28,7 +30,7 @@ import {
 } from "./appUtils";
 import { generateVirtualNumbers, type NumberTier, type VirtualNumber } from "./gowmX";
 
-type Tab = "sms" | "pool" | "voice" | "gowm";
+type Tab = "sms" | "pool" | "voice" | "gowm" | "ai";
 type UiState = "Idle" | "Loading" | "Success" | "Empty" | "Error";
 type WebSocketState = "OFFLINE" | "CONNECTING" | "CONNECTED" | "RETRYING";
 
@@ -256,6 +258,19 @@ export default function App() {
   const [gowmPrefix, setGowmPrefix] = useState("+48 500");
   const [gowmNumbers, setGowmNumbers] = useState<VirtualNumber[]>(() => generateVirtualNumbers("+48 500", "PLATINUM", 6));
   const [gowmCli, setGowmCli] = useState("");
+  const [aiProviders, setAiProviders] = useState<AIProvider[]>([]);
+  const [aiModels, setAiModels] = useState<GGUFModel[]>([]);
+  const [aiProviderKey, setAiProviderKey] = useState("");
+  const [aiProviderName, setAiProviderName] = useState("");
+  const [aiProviderUrl, setAiProviderUrl] = useState("https://api.openai.com/v1");
+  const [aiProviderSource, setAiProviderSource] = useState("Knowledge and Graph");
+  const [aiProviderSecret, setAiProviderSecret] = useState("");
+  const [aiModelId, setAiModelId] = useState("");
+  const [aiRepoId, setAiRepoId] = useState("");
+  const [aiFilename, setAiFilename] = useState("");
+  const [aiRevision, setAiRevision] = useState("main");
+  const [aiTask, setAiTask] = useState("general");
+  const [aiActionState, setAiActionState] = useState<UiState>("Idle");
 
   const displayedSmsPurpose =
     pendingSmsSubmission?.payload?.purpose ??
@@ -1127,6 +1142,72 @@ export default function App() {
     }
   }
 
+  async function refreshAI(): Promise<void> {
+    setAiActionState("Loading");
+    try {
+      const [providers, models] = await Promise.all([api.listAIProviders(), api.listAIModels()]);
+      setAiProviders(providers);
+      setAiModels(models);
+      setAiActionState(providers.length || models.length ? "Success" : "Empty");
+    } catch (error) {
+      setAiActionState("Error");
+      setNotice("Nie udało się pobrać katalogu AI: " + getErrorMessage(error));
+    }
+  }
+
+  async function handleCreateAIProvider(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    setAiActionState("Loading");
+    try {
+      await api.createAIProvider({
+        provider_key: aiProviderKey,
+        display_name: aiProviderName,
+        base_url: aiProviderUrl,
+        api_key: aiProviderSecret,
+        source_repository: aiProviderSource || undefined,
+        capabilities: ["chat", "embeddings"],
+      });
+      setAiProviderSecret("");
+      await refreshAI();
+      setNotice("Klucz dostawcy zapisano zaszyfrowany po stronie backendu. Nie jest przechowywany w przeglądarce.");
+    } catch (error) {
+      setAiActionState("Error");
+      setNotice("Nie udało się zapisać dostawcy AI: " + getErrorMessage(error));
+    }
+  }
+
+  async function handleRegisterGGUF(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    setAiActionState("Loading");
+    try {
+      await api.registerGGUFModel({
+        provider_id: aiProviders[0]?.id ?? null,
+        model_id: aiModelId,
+        repo_id: aiRepoId,
+        filename: aiFilename,
+        revision: aiRevision,
+        tasks: [aiTask],
+      });
+      await refreshAI();
+      setNotice("Model GGUF dodano do katalogu. Pobieranie pozostaje jawne i uruchamiane osobnym przyciskiem.");
+    } catch (error) {
+      setAiActionState("Error");
+      setNotice("Nie udało się dodać modelu GGUF: " + getErrorMessage(error));
+    }
+  }
+
+  async function handleDownloadGGUF(model: GGUFModel): Promise<void> {
+    setAiActionState("Loading");
+    try {
+      await api.downloadGGUFModel(model.id);
+      await refreshAI();
+      setNotice("Model GGUF pobrany i zweryfikowany przez backend.");
+    } catch (error) {
+      setAiActionState("Error");
+      setNotice("Pobieranie GGUF nie powiodło się: " + getErrorMessage(error));
+    }
+  }
+
   return (
     <main className="layout">
       <audio ref={audioRef} autoPlay aria-label="Dźwięk połączenia" />
@@ -1150,6 +1231,9 @@ export default function App() {
           </button>
           <button type="button" className={tab === "gowm" ? "primary" : ""} onClick={() => setTab("gowm")}>
             GOWM-X / Virtual Phone
+          </button>
+          <button type="button" className={tab === "ai" ? "primary" : ""} onClick={() => { setTab("ai"); if (apiKey) void refreshAI(); }}>
+            AI / GGUF / Routing
           </button>
         </nav>
       </header>
@@ -1228,6 +1312,45 @@ export default function App() {
             <span>✓ SIP routing / proxy policy</span><span>✓ SMPP v3.4 boundary</span><span>✓ RTP/SRTP replay guard</span><span>✓ DTMF masking</span><span>CATALOG-ONLY: PQC, XDP, operator PSTN</span>
           </div>
         </section>
+      )}
+
+      {tab === "ai" && (
+        <>
+          <section className="panel">
+            <h2>AI Control Plane</h2>
+            <p className="muted">Klucze dostawców są szyfrowane w backendzie. Frontend nie zapisuje ich w sessionStorage ani VITE_*.</p>
+            <form onSubmit={(event) => void handleCreateAIProvider(event)}>
+              <div className="grid two">
+                <label>Provider key<input value={aiProviderKey} onChange={(event) => setAiProviderKey(event.target.value)} placeholder="openai / huggingface / local" required /></label>
+                <label>Nazwa<input value={aiProviderName} onChange={(event) => setAiProviderName(event.target.value)} placeholder="Mój provider" required /></label>
+                <label>Base URL<input value={aiProviderUrl} onChange={(event) => setAiProviderUrl(event.target.value)} required /></label>
+                <label>Źródło Knowledge and Graph<input value={aiProviderSource} onChange={(event) => setAiProviderSource(event.target.value)} /></label>
+                <label>Klucz API<input type="password" value={aiProviderSecret} onChange={(event) => setAiProviderSecret(event.target.value)} autoComplete="off" required /></label>
+              </div>
+              <button type="submit" className="primary" disabled={!apiKey || aiActionState === "Loading"}>Zapisz klucz dostawcy</button>
+              <button type="button" className="secondary" onClick={() => void refreshAI()} disabled={!apiKey || aiActionState === "Loading"}>Odśwież katalog</button>
+            </form>
+          </section>
+          <section className="panel">
+            <h2>Katalog GGUF / Hugging Face</h2>
+            <form onSubmit={(event) => void handleRegisterGGUF(event)}>
+              <div className="grid two">
+                <label>Model ID<input value={aiModelId} onChange={(event) => setAiModelId(event.target.value)} placeholder="qwen2.5-7b-instruct-q4" required /></label>
+                <label>HF repo<input value={aiRepoId} onChange={(event) => setAiRepoId(event.target.value)} placeholder="TheBloke/Model-GGUF" required /></label>
+                <label>Plik GGUF<input value={aiFilename} onChange={(event) => setAiFilename(event.target.value)} placeholder="model.Q4_K_M.gguf" required /></label>
+                <label>Revision<input value={aiRevision} onChange={(event) => setAiRevision(event.target.value)} required /></label>
+                <label>Zadanie<input value={aiTask} onChange={(event) => setAiTask(event.target.value)} required /></label>
+              </div>
+              <button type="submit" className="primary" disabled={!apiKey || aiActionState === "Loading"}>Dodaj model do katalogu</button>
+            </form>
+            <div className="table-wrap">
+              <table><thead><tr><th>Model</th><th>Repo</th><th>Status</th><th>Akcja</th></tr></thead><tbody>
+                {aiModels.map((model) => <tr key={model.id}><td>{model.model_id}</td><td>{model.repo_id}/{model.filename}</td><td>{model.status}</td><td><button type="button" onClick={() => void handleDownloadGGUF(model)} disabled={model.status === "READY" || aiActionState === "Loading"}>Pobierz GGUF</button></td></tr>)}
+                {aiModels.length === 0 && <tr><td colSpan={4}>Katalog jest pusty.</td></tr>}
+              </tbody></table>
+            </div>
+          </section>
+        </>
       )}
 
       {tab === "sms" && (
