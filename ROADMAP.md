@@ -97,6 +97,10 @@ Kontrole implementacyjne runnera (nie zastępują wykonania E2E):
 - [ ] Testy symulowane w CI, następnie testy sprzętowe i połączenia kontrolne w odizolowanym środowisku.
 
 ### O-07 — Omni API, agent AI i panel
+- [x] Rejestr providerów AI z tenant scope, szyfrowaniem kluczy i fingerprintem.
+- [x] Katalog GGUF/Hugging Face z walidacją repozytorium, revision, limitem rozmiaru i SHA-256.
+- [x] Dynamiczny wybór gotowego modelu według zadania/prioritetu oraz plan agenta z allowlistą narzędzi.
+- [ ] Rzeczywisty runtime inferencji (llama.cpp/Ollama/vLLM) i dispatch pozostają osobną bramką runtime.
 - [ ] API kanałowe, polityki tenantów, historia kaskady i kosztów.
 - [ ] MCP server z jawnie ograniczonymi narzędziami, autoryzacją per tenant, audytem i limitem kosztów.
 - [ ] Panel BYOS, urządzeń, WhatsApp, wallet, subskrypcji, routingu i zdarzeń.
