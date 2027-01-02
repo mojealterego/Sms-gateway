@@ -271,6 +271,8 @@ export default function App() {
   const [aiRevision, setAiRevision] = useState("main");
   const [aiTask, setAiTask] = useState("general");
   const [aiUploadModelId, setAiUploadModelId] = useState("");
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiAnswer, setAiAnswer] = useState("");
   const [aiActionState, setAiActionState] = useState<UiState>("Idle");
 
   const displayedSmsPurpose =
@@ -1230,6 +1232,21 @@ export default function App() {
     }
   }
 
+  async function handleAIChat(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (!aiPrompt.trim()) return;
+    setAiActionState("Loading");
+    try {
+      const selected = aiModels.find((model) => model.id === aiUploadModelId && model.status === "READY") ?? aiModels.find((model) => model.status === "READY");
+      const result = await api.chatWithAIAgent(aiTask || "general", aiPrompt.trim(), selected?.id);
+      setAiAnswer(result.content);
+      setAiActionState("Success");
+    } catch (error) {
+      setAiActionState("Error");
+      setNotice("Agent AI nie odpowiedział: " + getErrorMessage(error));
+    }
+  }
+
   return (
     <main className="layout">
       <audio ref={audioRef} autoPlay aria-label="Dźwięk połączenia" />
@@ -1378,6 +1395,11 @@ export default function App() {
               </div>
               <button type="submit" className="secondary" disabled={!apiKey || aiActionState === "Loading"}>Wgraj lokalny GGUF</button>
             </form>
+            <form onSubmit={(event) => void handleAIChat(event)}>
+              <label>Agent AI — zadanie<textarea value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder="Napisz polecenie dla agenta..." rows={4} required /></label>
+              <button type="submit" className="primary" disabled={!apiKey || aiActionState === "Loading" || !aiModels.some((model) => model.status === "READY")}>Wyślij do agenta</button>
+            </form>
+            {aiAnswer && <article className="card" aria-live="polite"><strong>Odpowiedź agenta</strong><p style={{ whiteSpace: "pre-wrap" }}>{aiAnswer}</p></article>}
           </section>
         </>
       )}
