@@ -8,6 +8,13 @@ but the SMS service does not embed the Android/native build and does not claim a
 APK until a real build produces it. Plaintext is never stored; delivery requires
 an authenticated CISZA/SimpleX runtime adapter.
 
+## AI Control Plane
+
+Panel `AI / GGUF / Routing` pozwala zarejestrować klucze providerów, katalogować
+pliki GGUF z Hugging Face, pobrać je z kontrolą SHA-256 oraz wybrać model przez
+tenant-scoped dynamiczny routing. Klucze są szyfrowane po stronie backendu.
+Szczegóły: [docs/AI_CONTROL_PLANE.md](docs/AI_CONTROL_PLANE.md).
+
 Własna aplikacja SMS 2-way + DLR + pula numerów +48 (Sticky Sender) oraz baza pod telefonię SIP/WebRTC. Projekt odwzorowuje Model A2 z dokumentacji i jest obecnie szkieletem MVP / środowiskiem symulacyjnym, a nie gotową produkcyjną centralą telekomunikacyjną.
 
 ## Stan implementacji
