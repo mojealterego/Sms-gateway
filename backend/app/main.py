@@ -4,12 +4,13 @@ import hashlib
 import hmac
 import json
 import logging
+from pathlib import Path
 from urllib.parse import urlencode
 from fastapi.responses import PlainTextResponse
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime,timezone,timedelta
-from fastapi import Depends,FastAPI,Header,HTTPException,Request,WebSocket,WebSocketDisconnect,Query
+from fastapi import Depends,FastAPI,File,Header,HTTPException,Request,UploadFile,WebSocket,WebSocketDisconnect,Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
 from sqlalchemy import text
@@ -55,6 +56,7 @@ from .ai_control_plane import (
     AIControlPlaneError,
     choose_model,
     download_hf_gguf,
+    safe_model_path,
     validate_hf_model,
     validate_provider_url,
 )
@@ -828,6 +830,62 @@ async def download_ai_model(model_id: uuid.UUID, db: AsyncSession = Depends(get_
         FROM ai_model_catalog WHERE id=:model_id AND tenant_id=CAST(:tenant AS uuid)
     """), {"model_id": model_id, "tenant": tenant})).mappings().one()
     return GGUFModelOut.model_validate(dict(row))
+
+
+@app.post("/v1/ai/models/{model_id}/upload", response_model=GGUFModelOut)
+async def upload_ai_model(model_id: uuid.UUID, file: UploadFile = File(...), db: AsyncSession = Depends(get_db), tenant: str = Depends(require_api_key)):
+    row = (await db.execute(text("""
+        SELECT id, filename, expected_sha256
+        FROM ai_model_catalog
+        WHERE id=:model_id AND tenant_id=CAST(:tenant AS uuid)
+    """), {"model_id": model_id, "tenant": tenant})).mappings().first()
+    if not row:
+        raise HTTPException(404, "GGUF model not found")
+    uploaded_name = (file.filename or "").replace("\\", "/")
+    path = Path(uploaded_name)
+    if not uploaded_name.lower().endswith(".gguf") or path.name != uploaded_name.split("/")[-1] or ".." in path.parts:
+        raise HTTPException(422, "Only a safe .gguf filename is accepted")
+    try:
+        target = safe_model_path(str(model_id), uploaded_name)
+    except AIControlPlaneError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    temporary = target.with_name(target.name + ".part")
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with temporary.open("wb") as stream:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > settings.ai_model_max_bytes:
+                    raise HTTPException(413, "GGUF file exceeds AI_MODEL_MAX_BYTES")
+                digest.update(chunk)
+                stream.write(chunk)
+        actual = digest.hexdigest()
+        if row["expected_sha256"] and actual != row["expected_sha256"]:
+            raise HTTPException(422, "uploaded GGUF SHA-256 does not match expected_sha256")
+        temporary.replace(target)
+        await db.rollback()
+        async with db.begin():
+            await db.execute(text("""
+                UPDATE ai_model_catalog
+                SET filename=:filename, status='READY', actual_sha256=:sha256,
+                    size_bytes=:size_bytes, local_path=:local_path, updated_at=now()
+                WHERE id=:model_id AND tenant_id=CAST(:tenant AS uuid)
+            """), {"filename": uploaded_name, "sha256": actual, "size_bytes": total, "local_path": str(target), "model_id": model_id, "tenant": tenant})
+    finally:
+        temporary.unlink(missing_ok=True)
+        await file.close()
+    result = (await db.execute(text("""
+        SELECT id, provider_id, model_id, repo_id, filename, revision, format,
+               tasks, priority, expected_sha256, actual_sha256, size_bytes,
+               status, local_path, created_at
+        FROM ai_model_catalog WHERE id=:model_id AND tenant_id=CAST(:tenant AS uuid)
+    """), {"model_id": model_id, "tenant": tenant})).mappings().one()
+    return GGUFModelOut.model_validate(dict(result))
 
 
 @app.post("/v1/ai/route")
