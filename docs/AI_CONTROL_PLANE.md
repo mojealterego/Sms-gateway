@@ -19,6 +19,9 @@ modeli GGUF i dynamicznego routingu.
 - `POST /v1/ai/route` — wybiera gotowy model GGUF według zadania i priorytetu.
 - `POST /v1/ai/agent/plan` — tworzy ograniczony plan agenta bez wykonywania
   narzędzi. Wykonanie wymaga osobnego, jawnie skonfigurowanego runtime adaptera.
+- `POST /v1/ai/agent/chat` — wykonuje rzeczywiste żądanie chat-completions przez
+  zarejestrowanego provider; wywołania narzędzi są wyłączone, dopóki nie zostanie
+  dodana jawna allowlista i audyt MCP.
 
 ## Knowledge and Graph
 
