@@ -17,7 +17,9 @@ def test_cisza_bridge_accepts_only_opaque_ciphertext():
 def test_cisza_bridge_reports_source_and_build_boundaries():
     capabilities = CiszaBridge().capabilities()
     assert capabilities["base_product"] == "SimpleX Chat"
-    assert capabilities["source_complete"] is False
+    assert capabilities["source_complete"] is True
+    assert capabilities["source_file_count"] == 6268
+    assert capabilities["native_artifacts_present"] is False
     assert capabilities["apk_built"] is False
     assert capabilities["requires_real_simplex_adapter"] is True
 
