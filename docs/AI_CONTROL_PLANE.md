@@ -14,6 +14,8 @@ modeli GGUF i dynamicznego routingu.
 - `POST /v1/ai/models/{id}/download` — pobiera model przez HTTPS z dozwolonej
   domeny Hugging Face, ogranicza rozmiar, blokuje redirecty, zapisuje plik przez
   `.part`, liczy SHA-256 i atomowo zmienia status na `READY`.
+- `POST /v1/ai/models/{id}/upload` — przyjmuje lokalny plik `.gguf` przez
+  multipart, stosuje ten sam limit rozmiaru, atomowy zapis i kontrolę SHA-256.
 - `POST /v1/ai/route` — wybiera gotowy model GGUF według zadania i priorytetu.
 - `POST /v1/ai/agent/plan` — tworzy ograniczony plan agenta bez wykonywania
   narzędzi. Wykonanie wymaga osobnego, jawnie skonfigurowanego runtime adaptera.
