@@ -49,6 +49,7 @@ from .virtual_phone import (
     VirtualPhoneError,
 )
 from .sip_routing import SipRouteRecord, SipRoutingRequest, SipRoutingUseCase, SipRouteError\nfrom .virtual_phone_advanced import VanityNumberEngine, VanityTier, resolve_enum_route
+from .cisza_bridge import CiszaBridge, CiszaBridgeError, create_envelope
 from .pqc_policy import list_crypto_capabilities
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
@@ -630,6 +631,27 @@ async def resolve_enum_endpoint(payload: dict, tenant: str = Depends(require_api
 async def crypto_capabilities(tenant: str = Depends(require_api_key)):
     del tenant
     return {"capabilities": [item.__dict__ for item in list_crypto_capabilities()]}
+
+
+@app.get("/v1/cisza/capabilities")
+async def cisza_capabilities(tenant: str = Depends(require_api_key)):
+    del tenant
+    return CiszaBridge().capabilities()
+
+
+@app.post("/v1/cisza/messages/handoff")
+async def cisza_message_handoff(payload: dict, tenant: str = Depends(require_api_key)):
+    del tenant
+    try:
+        envelope = create_envelope(
+            conversation_id=str(payload.get("conversation_id", "")),
+            recipient_key_id=str(payload.get("recipient_key_id", "")),
+            ciphertext_b64=str(payload.get("ciphertext_b64", "")),
+            algorithm=str(payload.get("algorithm", "simplex-opaque")),
+        )
+        return CiszaBridge().handoff(envelope)
+    except CiszaBridgeError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get("/v1/runtime/privileged")
