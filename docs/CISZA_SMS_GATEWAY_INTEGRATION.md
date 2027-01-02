@@ -30,6 +30,17 @@ ani bibliotek Haskell, więc `apk_built=false` i `native_artifacts_present=false
 To nie blokuje integracji kontraktowej z backendem, ale blokuje uczciwe oznaczenie
 fizycznego buildu Androida jako PASS.
 
+Kontrolę można powtórzyć po pobraniu źródła:
+
+```bash
+python3 scripts/verify_cisza_source.py /ścieżka/do/simplex-chat-master \
+  --archive /ścieżka/do/simplex-chat-master.zip
+```
+
+Skrypt kończy się kodem `0` wyłącznie po zgodności wymaganych plików, liczby plików,
+rozmiaru drzewa i SHA-256 archiwum. Obecność artefaktów natywnych jest raportowana
+oddzielnie i nie jest udawana przez samą obecność kodu źródłowego.
+
 ## Bezpieczeństwo
 
 SMS Gateway przyjmuje wyłącznie wcześniej zaszyfrowany `ciphertext_b64`, identyfikator
