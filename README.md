@@ -1,5 +1,12 @@
 # PL Telco Gateway
 
+## CISZA Ω bridge
+
+`backend/app/cisza_bridge.py` provides an opaque ciphertext handoff boundary for
+the supplied CISZA/SimpleX overlay. It does not claim to contain the full
+SimpleX source or an APK, does not store plaintext, and requires a real
+authenticated CISZA/SimpleX adapter for delivery.
+
 Własna aplikacja SMS 2-way + DLR + pula numerów +48 (Sticky Sender) oraz baza pod telefonię SIP/WebRTC. Projekt odwzorowuje Model A2 z dokumentacji i jest obecnie szkieletem MVP / środowiskiem symulacyjnym, a nie gotową produkcyjną centralą telekomunikacyjną.
 
 ## Stan implementacji
