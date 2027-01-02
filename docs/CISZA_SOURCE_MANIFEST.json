@@ -1,0 +1,21 @@
+{
+  "product": "CISZA Omega Secure Messenger",
+  "base_product": "SimpleX Chat",
+  "source_version": "7.2-beta.0",
+  "archive": "simplex-chat-master.zip",
+  "archive_sha256": "f63cd53eac3ec36b8c69ba21a77e4ed37f1b17dface707839e546ad6a6e79044",
+  "source_complete": true,
+  "source_file_count": 6268,
+  "source_tree_bytes": 299021014,
+  "submodules_declared": [
+    "apps/multiplatform/external/nanohttpd/upstream",
+    "apps/simplex-domains"
+  ],
+  "submodules_materialized": false,
+  "native_artifacts_present": false,
+  "apk_built": false,
+  "license": "AGPL-3.0",
+  "integration_mode": "opaque-ciphertext-handoff",
+  "plaintext_storage": false,
+  "requires_authenticated_runtime_adapter": true
+}
