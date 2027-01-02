@@ -251,6 +251,68 @@ class WebRtcTokenResponse(APIModel):
     turn: dict[str, Any]
 
 
+class AIProviderCreate(APIModel):
+    provider_key: str = Field(min_length=2, max_length=64, pattern=r"^[a-z0-9][a-z0-9_.-]+$")
+    display_name: str = Field(min_length=2, max_length=96)
+    base_url: str = Field(min_length=8, max_length=2048)
+    api_key: SecretStr = Field(min_length=1, max_length=8192)
+    source_repository: str | None = Field(default=None, max_length=2048)
+    capabilities: list[str] = Field(default_factory=list, max_length=32)
+
+
+class AIProviderOut(APIModel):
+    id: UUID
+    provider_key: str
+    display_name: str
+    base_url: str
+    source_repository: str | None = None
+    capabilities: list[str]
+    key_fingerprint: str
+    enabled: bool
+    created_at: datetime
+
+
+class GGUFModelCreate(APIModel):
+    provider_id: UUID | None = None
+    model_id: str = Field(min_length=2, max_length=256)
+    repo_id: str = Field(min_length=3, max_length=193)
+    filename: str = Field(min_length=5, max_length=512)
+    revision: str = Field(default="main", min_length=1, max_length=128)
+    tasks: list[str] = Field(default_factory=lambda: ["general"], max_length=16)
+    priority: int = Field(default=100, ge=0, le=10_000)
+    expected_sha256: str | None = Field(default=None, min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class GGUFModelOut(APIModel):
+    id: UUID
+    provider_id: UUID | None = None
+    model_id: str
+    repo_id: str
+    filename: str
+    revision: str
+    format: str
+    tasks: list[str]
+    priority: int
+    expected_sha256: str | None = None
+    actual_sha256: str | None = None
+    size_bytes: int | None = None
+    status: str
+    local_path: str | None = None
+    created_at: datetime
+
+
+class AIRouteRequest(APIModel):
+    task: str = Field(default="general", min_length=1, max_length=64)
+    required_format: str = Field(default="GGUF", pattern=r"^[A-Z0-9_-]{2,16}$")
+
+
+class AIAgentPlanRequest(APIModel):
+    task: str = Field(min_length=1, max_length=2000)
+    preferred_task: str = Field(default="general", min_length=1, max_length=64)
+    dry_run: bool = True
+
+
 class VoiceCallRequest(APIModel):
     from_number_id: UUID
     to: str
