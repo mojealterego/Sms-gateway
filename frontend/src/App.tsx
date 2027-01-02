@@ -270,6 +270,7 @@ export default function App() {
   const [aiFilename, setAiFilename] = useState("");
   const [aiRevision, setAiRevision] = useState("main");
   const [aiTask, setAiTask] = useState("general");
+  const [aiUploadModelId, setAiUploadModelId] = useState("");
   const [aiActionState, setAiActionState] = useState<UiState>("Idle");
 
   const displayedSmsPurpose =
@@ -1208,6 +1209,27 @@ export default function App() {
     }
   }
 
+  async function handleUploadGGUF(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const input = form.elements.namedItem("ggufFile") as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (!file || !aiUploadModelId) {
+      setNotice("Wybierz plik GGUF i model docelowy.");
+      return;
+    }
+    setAiActionState("Loading");
+    try {
+      await api.uploadGGUFModel(aiUploadModelId, file);
+      await refreshAI();
+      setNotice("Lokalny plik GGUF zapisano atomowo i zweryfikowano SHA-256.");
+      form.reset();
+    } catch (error) {
+      setAiActionState("Error");
+      setNotice("Upload GGUF nie powiódł się: " + getErrorMessage(error));
+    }
+  }
+
   return (
     <main className="layout">
       <audio ref={audioRef} autoPlay aria-label="Dźwięk połączenia" />
@@ -1349,6 +1371,13 @@ export default function App() {
                 {aiModels.length === 0 && <tr><td colSpan={4}>Katalog jest pusty.</td></tr>}
               </tbody></table>
             </div>
+            <form onSubmit={(event) => void handleUploadGGUF(event)}>
+              <div className="grid">
+                <label>Model docelowy<select value={aiUploadModelId} onChange={(event) => setAiUploadModelId(event.target.value)} required><option value="">Wybierz model</option>{aiModels.map((model) => <option key={model.id} value={model.id}>{model.model_id}</option>)}</select></label>
+                <label>Plik lokalny GGUF<input name="ggufFile" type="file" accept=".gguf,application/octet-stream" required /></label>
+              </div>
+              <button type="submit" className="secondary" disabled={!apiKey || aiActionState === "Loading"}>Wgraj lokalny GGUF</button>
+            </form>
           </section>
         </>
       )}
