@@ -771,6 +771,13 @@ export class ApiClient {
     return this.request<{ route: GGUFModel; dispatchable: boolean; reason: string }>("/v1/ai/route", { method: "POST", body: this.jsonBody({ task, required_format: "GGUF" }) });
   }
 
+  chatWithAIAgent(task: string, content: string, modelId?: string): Promise<{ agent: string; content: string; route: Record<string, string>; execution_enabled: boolean }> {
+    return this.request<{ agent: string; content: string; route: Record<string, string>; execution_enabled: boolean }>("/v1/ai/agent/chat", {
+      method: "POST",
+      body: this.jsonBody({ task, model_id: modelId ?? null, messages: [{ role: "user", content }], temperature: 0.2, max_tokens: 512 }),
+    });
+  }
+
   createWebSocket(): WebSocket {
     if (!this.apiKey) {
       throw new ApiClientError("Wprowadź klucz API operatora przed połączeniem WebSocket.", 401);
