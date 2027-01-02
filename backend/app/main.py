@@ -64,7 +64,7 @@ from .ai_crypto import AICredentialError, encrypt_provider_key, provider_key_fin
 from .pqc_policy import list_crypto_capabilities
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
-from .schemas import (AIAgentPlanRequest, AIProviderCreate, AIProviderOut, AIRouteRequest, GGUFModelCreate, GGUFModelOut, ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewayDeviceStatusRequest,GatewaySimOut,GatewaySimPricingRequest,GatewaySimStatusRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
+from .schemas import (AIAgentPlanRequest, AIChatRequest, AIProviderCreate, AIProviderOut, AIRouteRequest, GGUFModelCreate, GGUFModelOut, ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewayDeviceStatusRequest,GatewaySimOut,GatewaySimPricingRequest,GatewaySimStatusRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
 from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_sip_digest_ha1,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
 from .sms_utils import calculate_segments,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
@@ -922,6 +922,65 @@ async def plan_ai_agent(payload: AIAgentPlanRequest, db: AsyncSession = Depends(
         "execution_enabled": False,
         "allowed_tools": ["sms.read", "sms.send", "voice.read", "models.read"],
         "requires_explicit_dispatch_adapter": True,
+    }
+
+
+@app.post("/v1/ai/agent/chat")
+async def chat_ai_agent(payload: AIChatRequest, db: AsyncSession = Depends(get_db), tenant: str = Depends(require_api_key)):
+    query = """
+        SELECT m.id, m.model_id, m.repo_id, m.format, m.tasks, m.priority, m.status, p.id AS provider_id,
+               p.provider_key, p.base_url, p.api_key_ciphertext
+        FROM ai_model_catalog m
+        JOIN ai_provider_credentials p ON p.id=m.provider_id AND p.tenant_id=m.tenant_id
+        WHERE m.tenant_id=CAST(:tenant AS uuid) AND m.status='READY' AND p.enabled=TRUE
+    """
+    params: dict[str, object] = {"tenant": tenant}
+    if payload.model_id:
+        query += " AND m.id=:model_id"
+        params["model_id"] = payload.model_id
+    rows = (await db.execute(text(query), params)).mappings().all()
+    try:
+        selected = choose_model([dict(row) for row in rows], task=payload.task)
+    except AIControlPlaneError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    selected_id = str(selected["id"])
+    row = next(item for item in rows if str(item["id"]) == selected_id)
+    try:
+        provider_key = decrypt_provider_key(bytes(row["api_key_ciphertext"]), context=f"ai-provider:{tenant}:{row['provider_id']}")
+        base_url = validate_provider_url(row["base_url"])
+    except (AICredentialError, AIControlPlaneError) as exc:
+        raise HTTPException(503, str(exc)) from exc
+    try:
+        async with httpx.AsyncClient(follow_redirects=False, timeout=httpx.Timeout(30.0, connect=5.0)) as client:
+            response = await client.post(
+                base_url + "/chat/completions",
+                headers={"Authorization": f"Bearer {provider_key}", "Content-Type": "application/json"},
+                json={
+                    "model": row["model_id"],
+                    "messages": payload.messages,
+                    "temperature": payload.temperature,
+                    "max_tokens": payload.max_tokens,
+                    "stream": False,
+                },
+            )
+    except httpx.TimeoutException as exc:
+        raise HTTPException(504, "AI provider timed out") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "AI provider transport failed") from exc
+    if response.status_code < 200 or response.status_code >= 300:
+        raise HTTPException(502, f"AI provider returned HTTP {response.status_code}")
+    try:
+        body = response.json()
+        content = body["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise HTTPException(502, "AI provider returned an invalid chat response") from exc
+    return {
+        "agent": "omni-agent",
+        "route": {"model_id": row["model_id"], "provider_key": row["provider_key"], "task": payload.task},
+        "content": content,
+        "usage": body.get("usage"),
+        "tools_executed": [],
+        "execution_enabled": True,
     }
 
 
