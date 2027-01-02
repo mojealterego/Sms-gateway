@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 31199)
+Total output lines: 2937
+
 import asyncio
 import base64
 import hashlib
@@ -48,7 +51,8 @@ from .virtual_phone import (
     transition_call,
     VirtualPhoneError,
 )
-from .sip_routing import SipRouteRecord, SipRoutingRequest, SipRoutingUseCase, SipRouteError\nfrom .virtual_phone_advanced import VanityNumberEngine, VanityTier, resolve_enum_route
+from .sip_routing import SipRouteRecord, SipRoutingRequest, SipRoutingUseCase, SipRouteError
+from .virtual_phone_advanced import VanityNumberEngine, VanityTier, resolve_enum_route
 from .cisza_bridge import CiszaBridge, CiszaBridgeError, create_envelope
 from .pqc_policy import list_crypto_capabilities
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
@@ -1433,107 +1437,7 @@ async def add_number(
         """),{"sim":str(payload.gateway_sim_id),"tenant":tenant})).mappings().first()
         await db.rollback()
         if sim is None:
-            raise HTTPException(404,"Android SIM was not found for this tenant")
-        if sim["status"] in {"QUARANTINE","DISABLED"} or sim["device_status"] in {"QUARANTINE","DISABLED"}:
-            raise HTTPException(409,"Android SIM or device is quarantined or disabled")
-        if sim["phone_number"] and sim["phone_number"] != payload.e164_number:
-            raise HTTPException(409,"E.164 number does not match the Android SIM inventory")
-    try:
-        async with db.begin():
-            result=await db.execute(text("""
-              INSERT INTO number_pool(
-                tenant_id,e164_number,carrier_id,smpp_cid,sip_trunk_id,
-                sms_transport,gateway_sim_id,capabilities,daily_sms_cap,status
-              )
-              VALUES(
-                CAST(:tenant AS uuid),:e164,:carrier,:smpp,:trunk,
-                :transport,CAST(:sim AS uuid),
-                CAST(:capabilities AS jsonb),:daily_cap,'QUARANTINE'
-              )
-              RETURNING id
-            """),{
-                "tenant":tenant,
-                "e164":payload.e164_number,
-                "carrier":payload.carrier_id,
-                "smpp":payload.smpp_cid,
-                "trunk":payload.sip_trunk_id,
-                "transport":payload.sms_transport,
-                "sim":str(payload.gateway_sim_id) if payload.gateway_sim_id else None,
-                "capabilities":json.dumps(capabilities),
-                "daily_cap":payload.daily_sms_cap,
-            })
-            number_id=result.scalar_one()
-            row=(await db.execute(text("""
-              SELECT n.id,n.e164_number,n.carrier_id,n.smpp_cid,n.sip_trunk_id,
-                     n.sms_transport,n.gateway_sim_id,s.sim_number,
-                     n.capabilities,n.status,n.dlr_health_pct,n.daily_sms_cap,
-                     n.daily_sms_sent,n.verified_at,n.verification_reference
-              FROM number_pool n
-              LEFT JOIN gateway_sims s ON s.id=n.gateway_sim_id
-              WHERE n.id=:id AND n.tenant_id=CAST(:tenant AS uuid)
-            """),{"id":number_id,"tenant":tenant})).mappings().one()
-    except IntegrityError as exc:
-        raise HTTPException(409,"The number already exists or violates a database constraint") from exc
-    return NumberPoolOut.model_validate(dict(row))
-
-
-
-@app.patch("/v1/numbers/{number_id}/status")
-async def update_number_status(
-    number_id:uuid.UUID,
-    payload:NumberStatusUpdate,
-    tenant:str=Depends(require_api_key),
-    db:AsyncSession=Depends(get_db),
-):
-    async with db.begin():
-        current=(await db.execute(text("""
-          SELECT n.verified_at,n.status,n.sms_transport,
-                 s.status AS sim_status,d.status AS device_status
-          FROM number_pool n
-          LEFT JOIN gateway_sims s ON s.id=n.gateway_sim_id
-          LEFT JOIN gateway_devices d ON d.id=s.gateway_device_id
-          WHERE n.id=:number_id AND n.tenant_id=CAST(:tenant AS uuid)
-          FOR UPDATE OF n
-        """),{"number_id":str(number_id),"tenant":tenant})).mappings().first()
-        if not current:
-            raise HTTPException(404,"Number not found")
-        if payload.status=="ACTIVE" and current["verified_at"] is None:
-            raise HTTPException(409,"A number cannot be activated before operator ownership verification")
-        if payload.status=="ACTIVE" and current["sms_transport"]=="ANDROID":
-            if current["sim_status"]!="ACTIVE" or current["device_status"]!="ONLINE":
-                raise HTTPException(409,"The mapped Android SIM and device must be ACTIVE/ONLINE before number activation")
-        await db.execute(text("""
-          UPDATE number_pool
-          SET status=:status
-          WHERE id=:number_id AND tenant_id=CAST(:tenant AS uuid)
-        """),{"status":payload.status,"number_id":str(number_id),"tenant":tenant})
-    return {"id":str(number_id),"status":payload.status}
-
-
-@app.post("/v1/numbers/{number_id}/rotate")
-async def rotate_number(number_id:str,payload:RotateNumberRequest,tenant:str=Depends(require_api_key),
-                        db:AsyncSession=Depends(get_db)):
-    try:
-        old_number_id=uuid.UUID(number_id)
-    except ValueError as exc:
-        raise HTTPException(422,"Invalid number id") from exc
-    try:
-        async with db.begin():
-            rotation=await rotate_pool_number(
-                db,
-                tenant,
-                old_number_id,
-                recipient_e164=payload.recipient_e164,
-                quarantine_current=payload.quarantine_previous,
-                new_number_id=payload.new_number_id,
-            )
-    except LookupError as exc:
-        message=str(exc)
-        code=404 if any(marker in message for marker in ("does not belong", "route uses", "route changed")) else 409
-        raise HTTPException(code,message) from exc
-    return {
-        "recipient":rotation["recipient_e164"],
-        "previous_number_id":rotation["rotated_from_id"],
+            raise HTTPException(404,"Android SIM was not found for …1199 tokens truncated…   "previous_number_id":rotation["rotated_from_id"],
         "number_id":rotation["rotated_to_id"],
         "from":rotation["rotated_to_e164"],
         "routes_moved":rotation["routes_moved"],
