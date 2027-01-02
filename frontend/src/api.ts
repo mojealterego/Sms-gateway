@@ -433,7 +433,7 @@ export class ApiClient {
     headers.set("Authorization", "Bearer " + this.apiKey);
     headers.set("Accept", "application/json");
 
-    if (init.body !== undefined && init.body !== null && !headers.has("Content-Type")) {
+    if (init.body !== undefined && init.body !== null && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
 
@@ -759,6 +759,12 @@ export class ApiClient {
 
   downloadGGUFModel(modelId: string): Promise<GGUFModel> {
     return this.request<GGUFModel>("/v1/ai/models/" + encodeURIComponent(modelId) + "/download", { method: "POST" });
+  }
+
+  uploadGGUFModel(modelId: string, file: File): Promise<GGUFModel> {
+    const body = new FormData();
+    body.append("file", file, file.name);
+    return this.request<GGUFModel>("/v1/ai/models/" + encodeURIComponent(modelId) + "/upload", { method: "POST", body });
   }
 
   routeAI(task: string): Promise<{ route: GGUFModel; dispatchable: boolean; reason: string }> {
