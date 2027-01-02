@@ -3,9 +3,10 @@
 ## CISZA Ω bridge
 
 `backend/app/cisza_bridge.py` provides an opaque ciphertext handoff boundary for
-the supplied CISZA/SimpleX overlay. It does not claim to contain the full
-SimpleX source or an APK, does not store plaintext, and requires a real
-authenticated CISZA/SimpleX adapter for delivery.
+the supplied complete SimpleX source archive. The source manifest is integrated,
+but the SMS service does not embed the Android/native build and does not claim an
+APK until a real build produces it. Plaintext is never stored; delivery requires
+an authenticated CISZA/SimpleX runtime adapter.
 
 Własna aplikacja SMS 2-way + DLR + pula numerów +48 (Sticky Sender) oraz baza pod telefonię SIP/WebRTC. Projekt odwzorowuje Model A2 z dokumentacji i jest obecnie szkieletem MVP / środowiskiem symulacyjnym, a nie gotową produkcyjną centralą telekomunikacyjną.
 
