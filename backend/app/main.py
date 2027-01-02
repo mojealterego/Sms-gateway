@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 31199)
-Total output lines: 2937
-
 import asyncio
 import base64
 import hashlib
@@ -54,10 +51,18 @@ from .virtual_phone import (
 from .sip_routing import SipRouteRecord, SipRoutingRequest, SipRoutingUseCase, SipRouteError
 from .virtual_phone_advanced import VanityNumberEngine, VanityTier, resolve_enum_route
 from .cisza_bridge import CiszaBridge, CiszaBridgeError, create_envelope
+from .ai_control_plane import (
+    AIControlPlaneError,
+    choose_model,
+    download_hf_gguf,
+    validate_hf_model,
+    validate_provider_url,
+)
+from .ai_crypto import AICredentialError, encrypt_provider_key, provider_key_fingerprint, decrypt_provider_key
 from .pqc_policy import list_crypto_capabilities
 from .number_pool import rotate_pool_number,select_sender,verify_clip_ownership
 from .mo_ingestion import InboundSmsValidationError,prepare_inbound_sms
-from .schemas import (ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewayDeviceStatusRequest,GatewaySimOut,GatewaySimPricingRequest,GatewaySimStatusRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
+from .schemas import (AIAgentPlanRequest, AIProviderCreate, AIProviderOut, AIRouteRequest, GGUFModelCreate, GGUFModelOut, ConsentCreate,ConsentWithdrawalRequest,GatewayCostCreateRequest,GatewayDeviceCreateRequest,GatewayDeviceOut,GatewayDeviceStatusRequest,GatewaySimOut,GatewaySimPricingRequest,GatewaySimStatusRequest,GatewayTenantPricingRequest,JasminDlr,JasminMo,MockMoSimulateRequest,NumberCreateRequest,NumberPoolOut,NumberStatusUpdate,InboundRouteRequest,PoolStrategy,RotateNumberRequest,SendSmsRequest,VoiceCallRequest,WebRtcTokenRequest,WebRtcTokenResponse)
 from .security import (SecurityError,check_geo_fencing,enforce_sms_rate_limits,generate_ephemeral_sip_password,generate_sip_digest_ha1,generate_turn_credentials,validate_webhook_url,verify_api_key,verify_callback_signature)
 from .sms_utils import calculate_segments,normalize_e164_pl,normalize_smsc_id,validate_polish_sms_content
 from .workers import expiry_loop, run_dlr_health_and_expiry_sweeper, run_webhook_outbox_worker
@@ -656,6 +661,210 @@ async def cisza_message_handoff(payload: dict, tenant: str = Depends(require_api
         return CiszaBridge().handoff(envelope)
     except CiszaBridgeError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/v1/ai/providers", response_model=AIProviderOut, status_code=201)
+async def create_ai_provider(payload: AIProviderCreate, db: AsyncSession = Depends(get_db), tenant: str = Depends(require_api_key)):
+    try:
+        base_url = validate_provider_url(payload.base_url)
+        provider_id = str(uuid.uuid4())
+        api_key = payload.api_key.get_secret_value()
+        ciphertext = encrypt_provider_key(api_key, context=f"ai-provider:{tenant}:{provider_id}")
+        fingerprint = provider_key_fingerprint(api_key)
+        async with db.begin():
+            await db.execute(
+                text("""
+                    INSERT INTO ai_provider_credentials(
+                        id, tenant_id, provider_key, display_name, base_url,
+                        api_key_ciphertext, key_fingerprint, source_repository, capabilities
+                    ) VALUES(CAST(:id AS uuid), CAST(:tenant AS uuid), :provider_key, :display_name, :base_url,
+                             :ciphertext, :fingerprint, :source_repository, CAST(:capabilities AS jsonb))
+                    """),
+                {
+                    "id": provider_id,
+                    "tenant": tenant,
+                    "provider_key": payload.provider_key,
+                    "display_name": payload.display_name,
+                    "base_url": base_url,
+                    "ciphertext": ciphertext,
+                    "fingerprint": fingerprint,
+                    "source_repository": payload.source_repository,
+                    "capabilities": json.dumps(payload.capabilities, ensure_ascii=False),
+                },
+            )
+            row = (await db.execute(text("""
+                SELECT id, provider_key, display_name, base_url, source_repository,
+                       capabilities, key_fingerprint, enabled, created_at
+                FROM ai_provider_credentials
+                WHERE id=CAST(:id AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+            """), {"id": provider_id, "tenant": tenant})).mappings().one()
+        return AIProviderOut.model_validate(dict(row))
+    except AICredentialError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except AIControlPlaneError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except IntegrityError as exc:
+        raise HTTPException(409, "AI provider already exists for this tenant") from exc
+
+
+@app.get("/v1/ai/providers", response_model=list[AIProviderOut])
+async def list_ai_providers(db: AsyncSession = Depends(get_db), tenant: str = Depends(require_api_key)):
+    rows = (await db.execute(text("""
+        SELECT id, provider_key, display_name, base_url, source_repository,
+               capabilities, key_fingerprint, enabled, created_at
+        FROM ai_provider_credentials
+        WHERE tenant_id=CAST(:tenant AS uuid)
+        ORDER BY created_at DESC
+    """), {"tenant": tenant})).mappings().all()
+    return [AIProviderOut.model_validate(dict(row)) for row in rows]
+
+
+@app.post("/v1/ai/models", response_model=GGUFModelOut, status_code=201)
+async def create_ai_model(payload: GGUFModelCreate, db: AsyncSession = Depends(get_db), tenant: str = Depends(require_api_key)):
+    try:
+        repo_id, filename, revision = validate_hf_model(payload.repo_id, payload.filename, payload.revision)
+        model_uuid = str(uuid.uuid4())
+        async with db.begin():
+            if payload.provider_id:
+                provider = await db.execute(text("""
+                    SELECT id FROM ai_provider_credentials
+                    WHERE id=CAST(:provider AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+                """), {"provider": str(payload.provider_id), "tenant": tenant})
+                if provider.scalar_one_or_none() is None:
+                    raise HTTPException(404, "AI provider not found")
+            await db.execute(text("""
+                INSERT INTO ai_model_catalog(
+                    id, tenant_id, provider_id, model_id, repo_id, filename, revision,
+                    tasks, priority, expected_sha256, metadata
+                ) VALUES(CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:provider AS uuid), :model_id,
+                         :repo_id, :filename, :revision, CAST(:tasks AS jsonb), :priority,
+                         :expected_sha256, CAST(:metadata AS jsonb))
+            """), {
+                "id": model_uuid,
+                "tenant": tenant,
+                "provider": str(payload.provider_id) if payload.provider_id else None,
+                "model_id": payload.model_id,
+                "repo_id": repo_id,
+                "filename": filename,
+                "revision": revision,
+                "tasks": json.dumps(payload.tasks, ensure_ascii=False),
+                "priority": payload.priority,
+                "expected_sha256": payload.expected_sha256,
+                "metadata": json.dumps(payload.metadata, ensure_ascii=False),
+            })
+            row = (await db.execute(text("""
+                SELECT id, provider_id, model_id, repo_id, filename, revision, format,
+                       tasks, priority, expected_sha256, actual_sha256, size_bytes,
+                       status, local_path, created_at
+                FROM ai_model_catalog
+                WHERE id=CAST(:id AS uuid) AND tenant_id=CAST(:tenant AS uuid)
+            """), {"id": model_uuid, "tenant": tenant})).mappings().one()
+        return GGUFModelOut.model_validate(dict(row))
+    except AIControlPlaneError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except IntegrityError as exc:
+        raise HTTPException(409, "GGUF model already exists for this tenant") from exc
+
+
+@app.get("/v1/ai/models", response_model=list[GGUFModelOut])
+async def list_ai_models(db: AsyncSession = Depends(get_db), tenant: str = Depends(require_api_key)):
+    rows = (await db.execute(text("""
+        SELECT id, provider_id, model_id, repo_id, filename, revision, format,
+               tasks, priority, expected_sha256, actual_sha256, size_bytes,
+               status, local_path, created_at
+        FROM ai_model_catalog
+        WHERE tenant_id=CAST(:tenant AS uuid)
+        ORDER BY priority DESC, created_at DESC
+    """), {"tenant": tenant})).mappings().all()
+    return [GGUFModelOut.model_validate(dict(row)) for row in rows]
+
+
+@app.post("/v1/ai/models/{model_id}/download", response_model=GGUFModelOut)
+async def download_ai_model(model_id: uuid.UUID, db: AsyncSession = Depends(get_db), tenant: str = Depends(require_api_key)):
+    row = (await db.execute(text("""
+        SELECT m.*, p.api_key_ciphertext
+        FROM ai_model_catalog m
+        LEFT JOIN ai_provider_credentials p ON p.id=m.provider_id AND p.tenant_id=m.tenant_id
+        WHERE m.id=:model_id AND m.tenant_id=CAST(:tenant AS uuid)
+    """), {"model_id": model_id, "tenant": tenant})).mappings().first()
+    if not row:
+        raise HTTPException(404, "GGUF model not found")
+    token = None
+    if row["api_key_ciphertext"]:
+        try:
+            token = decrypt_provider_key(bytes(row["api_key_ciphertext"]), context=f"ai-provider:{tenant}:{row['provider_id']}")
+        except AICredentialError as exc:
+            raise HTTPException(503, str(exc)) from exc
+    try:
+        await db.rollback()
+        async with db.begin():
+            await db.execute(text("""
+                UPDATE ai_model_catalog SET status='DOWNLOADING', updated_at=now()
+                WHERE id=:model_id AND tenant_id=CAST(:tenant AS uuid)
+            """), {"model_id": model_id, "tenant": tenant})
+        result = await download_hf_gguf(
+            model_id=str(model_id),
+            repo_id=row["repo_id"],
+            filename=row["filename"],
+            revision=row["revision"],
+            token=token,
+            expected_sha256=row["expected_sha256"],
+        )
+        async with db.begin():
+            await db.execute(text("""
+                UPDATE ai_model_catalog
+                SET status='READY', actual_sha256=:sha256, size_bytes=:size_bytes,
+                    local_path=:local_path, updated_at=now()
+                WHERE id=:model_id AND tenant_id=CAST(:tenant AS uuid)
+            """), {"model_id": model_id, "tenant": tenant, "sha256": result["sha256"], "size_bytes": result["bytes"], "local_path": result["path"]})
+    except AIControlPlaneError as exc:
+        async with db.begin():
+            await db.execute(text("""UPDATE ai_model_catalog SET status='FAILED', updated_at=now() WHERE id=:model_id AND tenant_id=CAST(:tenant AS uuid)"""), {"model_id": model_id, "tenant": tenant})
+        raise HTTPException(422, str(exc)) from exc
+    row = (await db.execute(text("""
+        SELECT id, provider_id, model_id, repo_id, filename, revision, format,
+               tasks, priority, expected_sha256, actual_sha256, size_bytes,
+               status, local_path, created_at
+        FROM ai_model_catalog WHERE id=:model_id AND tenant_id=CAST(:tenant AS uuid)
+    """), {"model_id": model_id, "tenant": tenant})).mappings().one()
+    return GGUFModelOut.model_validate(dict(row))
+
+
+@app.post("/v1/ai/route")
+async def route_ai_model(payload: AIRouteRequest, db: AsyncSession = Depends(get_db), tenant: str = Depends(require_api_key)):
+    rows = (await db.execute(text("""
+        SELECT id, model_id, repo_id, filename, format, tasks, priority, status,
+               (status='READY') AS enabled
+        FROM ai_model_catalog
+        WHERE tenant_id=CAST(:tenant AS uuid)
+    """), {"tenant": tenant})).mappings().all()
+    try:
+        selected = choose_model([dict(row) for row in rows], task=payload.task, required_format=payload.required_format)
+    except AIControlPlaneError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {"route": selected, "dispatchable": False, "reason": "model runtime adapter must be explicitly configured"}
+
+
+@app.post("/v1/ai/agent/plan")
+async def plan_ai_agent(payload: AIAgentPlanRequest, db: AsyncSession = Depends(get_db), tenant: str = Depends(require_api_key)):
+    rows = (await db.execute(text("""
+        SELECT id, model_id, repo_id, filename, format, tasks, priority, status,
+               (status='READY') AS enabled
+        FROM ai_model_catalog WHERE tenant_id=CAST(:tenant AS uuid)
+    """), {"tenant": tenant})).mappings().all()
+    try:
+        selected = choose_model([dict(row) for row in rows], task=payload.preferred_task)
+    except AIControlPlaneError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {
+        "agent": "omni-agent",
+        "task": payload.task,
+        "selected_model": selected,
+        "dry_run": payload.dry_run,
+        "execution_enabled": False,
+        "allowed_tools": ["sms.read", "sms.send", "voice.read", "models.read"],
+        "requires_explicit_dispatch_adapter": True,
+    }
 
 
 @app.get("/v1/runtime/privileged")
@@ -1437,7 +1646,107 @@ async def add_number(
         """),{"sim":str(payload.gateway_sim_id),"tenant":tenant})).mappings().first()
         await db.rollback()
         if sim is None:
-            raise HTTPException(404,"Android SIM was not found for …1199 tokens truncated…   "previous_number_id":rotation["rotated_from_id"],
+            raise HTTPException(404,"Android SIM was not found for this tenant")
+        if sim["status"] in {"QUARANTINE","DISABLED"} or sim["device_status"] in {"QUARANTINE","DISABLED"}:
+            raise HTTPException(409,"Android SIM or device is quarantined or disabled")
+        if sim["phone_number"] and sim["phone_number"] != payload.e164_number:
+            raise HTTPException(409,"E.164 number does not match the Android SIM inventory")
+    try:
+        async with db.begin():
+            result=await db.execute(text("""
+              INSERT INTO number_pool(
+                tenant_id,e164_number,carrier_id,smpp_cid,sip_trunk_id,
+                sms_transport,gateway_sim_id,capabilities,daily_sms_cap,status
+              )
+              VALUES(
+                CAST(:tenant AS uuid),:e164,:carrier,:smpp,:trunk,
+                :transport,CAST(:sim AS uuid),
+                CAST(:capabilities AS jsonb),:daily_cap,'QUARANTINE'
+              )
+              RETURNING id
+            """),{
+                "tenant":tenant,
+                "e164":payload.e164_number,
+                "carrier":payload.carrier_id,
+                "smpp":payload.smpp_cid,
+                "trunk":payload.sip_trunk_id,
+                "transport":payload.sms_transport,
+                "sim":str(payload.gateway_sim_id) if payload.gateway_sim_id else None,
+                "capabilities":json.dumps(capabilities),
+                "daily_cap":payload.daily_sms_cap,
+            })
+            number_id=result.scalar_one()
+            row=(await db.execute(text("""
+              SELECT n.id,n.e164_number,n.carrier_id,n.smpp_cid,n.sip_trunk_id,
+                     n.sms_transport,n.gateway_sim_id,s.sim_number,
+                     n.capabilities,n.status,n.dlr_health_pct,n.daily_sms_cap,
+                     n.daily_sms_sent,n.verified_at,n.verification_reference
+              FROM number_pool n
+              LEFT JOIN gateway_sims s ON s.id=n.gateway_sim_id
+              WHERE n.id=:id AND n.tenant_id=CAST(:tenant AS uuid)
+            """),{"id":number_id,"tenant":tenant})).mappings().one()
+    except IntegrityError as exc:
+        raise HTTPException(409,"The number already exists or violates a database constraint") from exc
+    return NumberPoolOut.model_validate(dict(row))
+
+
+
+@app.patch("/v1/numbers/{number_id}/status")
+async def update_number_status(
+    number_id:uuid.UUID,
+    payload:NumberStatusUpdate,
+    tenant:str=Depends(require_api_key),
+    db:AsyncSession=Depends(get_db),
+):
+    async with db.begin():
+        current=(await db.execute(text("""
+          SELECT n.verified_at,n.status,n.sms_transport,
+                 s.status AS sim_status,d.status AS device_status
+          FROM number_pool n
+          LEFT JOIN gateway_sims s ON s.id=n.gateway_sim_id
+          LEFT JOIN gateway_devices d ON d.id=s.gateway_device_id
+          WHERE n.id=:number_id AND n.tenant_id=CAST(:tenant AS uuid)
+          FOR UPDATE OF n
+        """),{"number_id":str(number_id),"tenant":tenant})).mappings().first()
+        if not current:
+            raise HTTPException(404,"Number not found")
+        if payload.status=="ACTIVE" and current["verified_at"] is None:
+            raise HTTPException(409,"A number cannot be activated before operator ownership verification")
+        if payload.status=="ACTIVE" and current["sms_transport"]=="ANDROID":
+            if current["sim_status"]!="ACTIVE" or current["device_status"]!="ONLINE":
+                raise HTTPException(409,"The mapped Android SIM and device must be ACTIVE/ONLINE before number activation")
+        await db.execute(text("""
+          UPDATE number_pool
+          SET status=:status
+          WHERE id=:number_id AND tenant_id=CAST(:tenant AS uuid)
+        """),{"status":payload.status,"number_id":str(number_id),"tenant":tenant})
+    return {"id":str(number_id),"status":payload.status}
+
+
+@app.post("/v1/numbers/{number_id}/rotate")
+async def rotate_number(number_id:str,payload:RotateNumberRequest,tenant:str=Depends(require_api_key),
+                        db:AsyncSession=Depends(get_db)):
+    try:
+        old_number_id=uuid.UUID(number_id)
+    except ValueError as exc:
+        raise HTTPException(422,"Invalid number id") from exc
+    try:
+        async with db.begin():
+            rotation=await rotate_pool_number(
+                db,
+                tenant,
+                old_number_id,
+                recipient_e164=payload.recipient_e164,
+                quarantine_current=payload.quarantine_previous,
+                new_number_id=payload.new_number_id,
+            )
+    except LookupError as exc:
+        message=str(exc)
+        code=404 if any(marker in message for marker in ("does not belong", "route uses", "route changed")) else 409
+        raise HTTPException(code,message) from exc
+    return {
+        "recipient":rotation["recipient_e164"],
+        "previous_number_id":rotation["rotated_from_id"],
         "number_id":rotation["rotated_to_id"],
         "from":rotation["rotated_to_e164"],
         "routes_moved":rotation["routes_moved"],
