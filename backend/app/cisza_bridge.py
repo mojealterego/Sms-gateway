@@ -1,8 +1,9 @@
 """CISZA Ω integration boundary for Sms-gateway.
 
-The supplied ZIP is a SimpleX-derived Android overlay, not a complete
-SimpleX checkout or an installable APK. This bridge transports only opaque,
-already-encrypted envelopes and exposes provenance/capability state.
+The supplied archive contains the complete SimpleX source tree used for the
+integration audit. This bridge deliberately keeps the SMS service independent
+from the Android/native build and transports only opaque, already-encrypted
+envelopes until an authenticated SimpleX runtime adapter is configured.
 """
 
 from __future__ import annotations
@@ -29,12 +30,16 @@ class CiszaDeliveryMode(StrEnum):
 @dataclass(frozen=True)
 class CiszaSourceManifest:
     product: str = "CISZA Ω Secure Messenger"
-    version: str = "0.1.0"
+    version: str = "0.2.0-source-integrated"
     base_product: str = "SimpleX Chat"
-    base_version: str = "7.0.2"
-    source_archive_sha256: str = "fdbb4a6ea6be01bbd1345d6d400cae1e4bfd3d935ca26d0e4aa4179a738ca7d3"
+    base_version: str = "7.2-beta.0"
+    source_archive_sha256: str = "f63cd53eac3ec36b8c69ba21a77e4ed37f1b17dface707839e546ad6a6e79044"
     license: str = "AGPL-3.0"
-    source_complete: bool = False
+    source_complete: bool = True
+    source_file_count: int = 6268
+    source_tree_bytes: int = 299021014
+    submodules_materialized: bool = False
+    native_artifacts_present: bool = False
     apk_built: bool = False
 
 
@@ -98,6 +103,10 @@ class CiszaBridge:
             "license": self.manifest.license,
             "mode": CiszaDeliveryMode.OPAQUE_HANDOFF.value if not self.adapter_available else "simplex-adapter",
             "source_complete": self.manifest.source_complete,
+            "source_file_count": self.manifest.source_file_count,
+            "source_tree_bytes": self.manifest.source_tree_bytes,
+            "submodules_materialized": self.manifest.submodules_materialized,
+            "native_artifacts_present": self.manifest.native_artifacts_present,
             "apk_built": self.manifest.apk_built,
             "plaintext_storage": False,
             "requires_real_simplex_adapter": not self.adapter_available,
